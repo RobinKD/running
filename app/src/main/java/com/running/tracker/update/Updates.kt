@@ -8,6 +8,7 @@ import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.running.tracker.BuildConfig
 import com.running.tracker.log.AppLog
+import com.running.tracker.settings.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -42,10 +43,16 @@ object Updates {
      * manual checks always report the result.
      */
     suspend fun check(context: Context, manual: Boolean) {
+        if (BuildConfig.DEBUG) {
+            // Dev builds are a separate app; new ones come from the "Development build" pre-release.
+            if (manual) toast(context, "Dev builds don't update themselves. Install the latest Development build from GitHub.")
+            return
+        }
         if (!isConfigured) {
             if (manual) toast(context, "Update checks are only active in builds made on GitHub")
             return
         }
+        if (!manual && !Settings.current.autoUpdateCheck) return
         val latest: Release? = withContext(Dispatchers.IO) {
             runCatching { fetchLatest() }
                 .onFailure { AppLog.w("Update", "Update check failed: ${it.message}") }

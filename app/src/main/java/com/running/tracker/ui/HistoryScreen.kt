@@ -164,10 +164,10 @@ private fun TotalsRow(title: String, group: List<ActivitySummary>) {
     Column {
         Text(title, style = MaterialTheme.typography.titleSmall)
         Row {
-            StatTile("Distance", "${Fmt.km(group.sumOf { it.distanceM })} km", Modifier.weight(1.2f))
-            StatTile("Time", Fmt.duration(group.sumOf { it.movingTimeMs }), Modifier.weight(1f))
-            StatTile("Climb", Fmt.meters(group.sumOf { it.elevationGainM }), Modifier.weight(1f))
-            StatTile("#", group.size.toString(), Modifier.weight(0.5f))
+            StatTile("Distance", Fmt.distance(group.sumOf { it.distanceM }), Modifier.weight(1.3f), compact = true)
+            StatTile("Time", Fmt.duration(group.sumOf { it.movingTimeMs }), Modifier.weight(1f), compact = true)
+            StatTile("Climb", Fmt.elevation(group.sumOf { it.elevationGainM }), Modifier.weight(1f), compact = true)
+            StatTile("#", group.size.toString(), Modifier.weight(0.5f), compact = true)
         }
     }
 }
@@ -187,12 +187,12 @@ private fun RecordsCard(list: List<ActivitySummary>) {
             bests.forEach { (d, ms) ->
                 Row {
                     Text(Stats.effortLabel(d), Modifier.weight(1f))
-                    Text(Fmt.duration(ms), style = MaterialTheme.typography.titleSmall)
+                    Text(Fmt.duration(ms).toString(), style = MaterialTheme.typography.titleSmall)
                 }
             }
             Row {
                 Text("Longest", Modifier.weight(1f))
-                Text("${Fmt.km(longest)} km", style = MaterialTheme.typography.titleSmall)
+                Text(Fmt.distance(longest).toString(), style = MaterialTheme.typography.titleSmall)
             }
         }
     }
@@ -213,13 +213,14 @@ private fun ActivityRow(a: ActivitySummary, onClick: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row {
-                StatTile("Distance", "${Fmt.km(a.distanceM)} km", Modifier.weight(1f))
-                if (a.type == ActivityType.RIDE) {
-                    StatTile("Speed", "${Fmt.speedKmh(a.distanceM, a.movingTimeMs)} km/h", Modifier.weight(1f))
-                } else {
-                    StatTile("Pace", "${Fmt.pace(Fmt.paceSecPerKm(a.distanceM, a.movingTimeMs))} /km", Modifier.weight(1f))
-                }
-                StatTile("Time", Fmt.duration(a.movingTimeMs), Modifier.weight(1f))
+                StatTile("Distance", Fmt.distance(a.distanceM), Modifier.weight(1f), compact = true)
+                StatTile(
+                    if (Fmt.usesPace(a.type)) "Pace" else "Speed",
+                    Fmt.rate(a.type, a.distanceM, a.movingTimeMs),
+                    Modifier.weight(1f),
+                    compact = true,
+                )
+                StatTile("Time", Fmt.duration(a.movingTimeMs), Modifier.weight(1f), compact = true)
             }
         }
     }

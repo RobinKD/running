@@ -1,10 +1,7 @@
 package com.running.tracker.ui
 
 import android.Manifest
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
-import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,11 +18,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -37,13 +36,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
-import com.running.tracker.BuildConfig
 import com.running.tracker.data.ActivityStore
 import com.running.tracker.log.AppLog
-import com.running.tracker.update.Updates
 import com.running.tracker.model.ActivityType
+import com.running.tracker.settings.Settings
 import com.running.tracker.tracking.TrackingService
 import com.running.tracker.tracking.TrackingSession
 import com.running.tracker.tracking.TrackingSession.Status
@@ -57,6 +55,7 @@ fun RecordScreen(store: ActivityStore, onSaved: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by TrackingSession.state.collectAsState()
+    val settings by Settings.state.collectAsState()
 
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -66,13 +65,26 @@ fun RecordScreen(store: ActivityStore, onSaved: (String) -> Unit) {
         }
     }
 
-    var selectedType by remember { mutableStateOf(ActivityType.RUN) }
+    var selectedType by remember { mutableStateOf(Settings.current.defaultType) }
     var showFinishDialog by remember { mutableStateOf(false) }
+    var showPreciseDialog by remember { mutableStateOf(false) }
+
+    // Keep the screen on while recording, if enabled in settings.
+    val view = LocalView.current
+    val keepOn = settings.keepScreenOn && state.status != Status.IDLE
+    DisposableEffect(keepOn) {
+        view.keepScreenOn = keepOn
+        onDispose { view.keepScreenOn = false }
+    }
 
     fun begin() {
         TrackingSession.start(selectedType)
         TrackingService.start(context)
     }
+
+    // Start = 1. precise location permission, 2. location switched on, 3. record.
+    val enableLocationThenBegin = rememberLocationEnabler(onEnabled = { begin() })
+    val enableLocation = rememberLocationEnabler(onEnabled = {})
 
     val permissions = buildList {
         add(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -80,22 +92,19 @@ fun RecordScreen(store: ActivityStore, onSaved: (String) -> Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
     }.toTypedArray()
 
-    val launcher = rememberLauncherForActivityResult(
+    val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { result ->
         AppLog.i("Permissions", "Result: " + result.entries.joinToString { "${it.key.substringAfterLast('.')}=${it.value}" })
-        if (result[Manifest.permission.ACCESS_FINE_LOCATION] == true) {
-            begin()
-        } else {
-            Toast.makeText(context, "Precise location is needed to record", Toast.LENGTH_LONG).show()
+        when {
+            result[Manifest.permission.ACCESS_FINE_LOCATION] == true -> enableLocationThenBegin()
+            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true -> showPreciseDialog = true
+            else -> Toast.makeText(context, "Location permission is needed to record", Toast.LENGTH_LONG).show()
         }
     }
 
     fun onStartClicked() {
-        val granted = ContextCompat.checkSelfPermission(
-            context, Manifest.permission.ACCESS_FINE_LOCATION,
-        ) == PackageManager.PERMISSION_GRANTED
-        if (granted) begin() else launcher.launch(permissions)
+        if (hasPreciseLocation(context)) enableLocationThenBegin() else permissionLauncher.launch(permissions)
     }
 
     fun finish(save: Boolean) {
@@ -108,7 +117,7 @@ fun RecordScreen(store: ActivityStore, onSaved: (String) -> Unit) {
         }
         if (finished.points.size < 2) {
             AppLog.w("Session", "Not saved: only ${finished.points.size} GPS point(s) recorded")
-            Toast.makeText(context, "Too short to save", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "No movement recorded, nothing to save", Toast.LENGTH_LONG).show()
             return
         }
         scope.launch {
@@ -131,6 +140,7 @@ fun RecordScreen(store: ActivityStore, onSaved: (String) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         if (state.status == Status.IDLE) {
+            val preview = rememberGpsPreview(active = true, now = now)
             Text("New activity", style = MaterialTheme.typography.headlineMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ActivityType.entries.forEach { type ->
@@ -141,40 +151,24 @@ fun RecordScreen(store: ActivityStore, onSaved: (String) -> Unit) {
                     }
                 }
             }
+            GpsStatusCard(preview, onTurnOn = { enableLocation() }, onGrant = { onStartClicked() })
             Button(
                 onClick = { onStartClicked() },
                 modifier = Modifier.fillMaxWidth().height(64.dp),
             ) { Text("Start", style = MaterialTheme.typography.titleLarge) }
-
-            Card {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Recording stops when the screen is off?", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "Some phones (Samsung, Xiaomi, Huawei…) close apps in the background. " +
-                            "Set Running to \"Unrestricted\" / \"Don't optimise\" in battery settings.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    TextButton(onClick = {
-                        context.startActivity(
-                            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    }) { Text("Open battery settings") }
-                }
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Running v${BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = { scope.launch { Updates.check(context, manual = true) } }) {
-                    Text("Check for updates")
-                }
-            }
         } else {
+            if (!state.locationEnabled) {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Location is off. Nothing is being recorded.",
+                            modifier = Modifier.weight(1f),
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        TextButton(onClick = { enableLocation() }) { Text("Turn on") }
+                    }
+                }
+            }
             LiveStats(state, now)
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -212,17 +206,63 @@ fun RecordScreen(store: ActivityStore, onSaved: (String) -> Unit) {
             },
         )
     }
+
+    if (showPreciseDialog) {
+        AlertDialog(
+            onDismissRequest = { showPreciseDialog = false },
+            title = { Text("Precise location needed") },
+            text = {
+                Text(
+                    "Running only has approximate location, which is accurate to about 2 km. " +
+                        "In the app permissions, open Location and turn on \"Use precise location\".",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showPreciseDialog = false; openAppPermissionSettings(context) }) {
+                    Text("Open settings")
+                }
+            },
+            dismissButton = { TextButton(onClick = { showPreciseDialog = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun GpsStatusCard(preview: GpsPreview, onTurnOn: () -> Unit, onGrant: () -> Unit) {
+    val (text, color, action) = when {
+        !preview.permission -> Triple("Location permission needed", MaterialTheme.colorScheme.onSurfaceVariant, "Allow" to onGrant)
+        !preview.enabled -> Triple("Location is off", MaterialTheme.colorScheme.error, "Turn on" to onTurnOn)
+        preview.accuracy == null -> Triple("Searching for GPS…", MaterialTheme.colorScheme.tertiary, null)
+        preview.accuracy > Settings.current.maxAccuracyM ->
+            Triple("Weak GPS signal (±${preview.accuracy.toInt()} m)", MaterialTheme.colorScheme.tertiary, null)
+        else -> Triple("GPS ready (±${preview.accuracy.toInt()} m)", MaterialTheme.colorScheme.primary, null)
+    }
+    Card {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text, color = color, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            if (action != null) TextButton(onClick = action.second) { Text(action.first) }
+            else Spacer(Modifier.height(48.dp))
+        }
+    }
 }
 
 @Composable
 private fun LiveStats(state: TrackingSession.State, now: Long) {
     val elapsed = state.elapsedMs(now)
-    val isRide = state.type == ActivityType.RIDE
+    val usesPace = Fmt.usesPace(state.type)
 
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            val status = when {
+                state.status == Status.PAUSED -> " · Paused"
+                state.autoPaused -> " · Auto-paused"
+                else -> ""
+            }
             Text(
-                if (state.status == Status.PAUSED) "${state.type.label} · Paused" else state.type.label,
+                state.type.label + status,
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f),
             )
@@ -237,17 +277,12 @@ private fun LiveStats(state: TrackingSession.State, now: Long) {
             )
         }
         StatTile("Time", Fmt.duration(elapsed), big = true)
-        StatTile("Distance (km)", Fmt.km(state.distanceM), big = true)
+        StatTile("Distance", Fmt.distance(state.distanceM), big = true)
         Row {
-            if (isRide) {
-                StatTile("Speed (km/h)", Fmt.speedKmh(state.currentSpeedMps), Modifier.weight(1f))
-                StatTile("Avg speed", Fmt.speedKmh(state.distanceM, elapsed), Modifier.weight(1f))
-            } else {
-                StatTile("Pace (/km)", Fmt.paceFromSpeed(state.currentSpeedMps), Modifier.weight(1f))
-                StatTile("Avg pace", Fmt.pace(Fmt.paceSecPerKm(state.distanceM, elapsed)), Modifier.weight(1f))
-            }
+            StatTile(if (usesPace) "Pace" else "Speed", Fmt.rateFromSpeed(state.type, state.currentSpeedMps), Modifier.weight(1f))
+            StatTile(if (usesPace) "Avg pace" else "Avg speed", Fmt.rate(state.type, state.distanceM, elapsed), Modifier.weight(1f))
         }
-        StatTile("Elevation gain", Fmt.meters(state.elevationGainM))
+        StatTile("Elevation gain", Fmt.elevation(state.elevationGainM))
         GpsDiagnostics(state, now)
         Spacer(Modifier.height(4.dp))
     }
@@ -268,10 +303,10 @@ private fun GpsDiagnostics(state: TrackingSession.State, now: Long) {
                 DiagRow("Last fix", sinceFix)
                 DiagRow("Accuracy", state.lastAccuracy?.let { "${it.toInt()} m" } ?: "–")
                 DiagRow("Fixes received", g.received.toString())
-                DiagRow("Kept in track", g.kept.toString())
+                DiagRow("Kept in track (moving)", g.kept.toString())
+                DiagRow("Standing still (no distance)", g.stationary.toString())
                 DiagRow("Rejected: low accuracy", g.rejectedAccuracy.toString())
-                DiagRow("Rejected: standing still", g.rejectedJitter.toString())
-                DiagRow("Rejected: impossible jump", g.rejectedSpeed.toString())
+                DiagRow("Rejected: outliers", g.outliers.toString())
                 DiagRow("Longest gap", "${g.longestGapMs / 1000} s")
             }
         }

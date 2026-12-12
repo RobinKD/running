@@ -22,6 +22,7 @@ import androidx.core.content.ContextCompat
 import com.running.tracker.MainActivity
 import com.running.tracker.R
 import com.running.tracker.log.AppLog
+import com.running.tracker.settings.Settings
 import com.running.tracker.ui.Fmt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +54,7 @@ class TrackingService : Service() {
     private lateinit var locationManager: LocationManager
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var updating = false
+    private var voice: VoiceCoach? = null
 
     // All four callbacks are overridden: on Android 10 and lower they are abstract.
     private val listener = object : LocationListener {
@@ -64,10 +66,12 @@ class TrackingService : Service() {
         override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
         override fun onProviderEnabled(provider: String) {
             AppLog.i(TAG, "Location turned on")
+            TrackingSession.setLocationEnabled(true)
         }
 
         override fun onProviderDisabled(provider: String) {
             AppLog.w(TAG, "Location turned off in the phone settings")
+            TrackingSession.setLocationEnabled(false)
         }
     }
 
@@ -85,6 +89,7 @@ class TrackingService : Service() {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification("Starting GPS…"), type)
             AppLog.i(TAG, "Foreground service started")
             startLocationUpdates()
+            if (voice == null) voice = VoiceCoach(this)
             startNotificationUpdates()
         }
         return START_NOT_STICKY
@@ -94,13 +99,15 @@ class TrackingService : Service() {
     private fun startLocationUpdates() {
         if (updating) return
         try {
+            val interval = Settings.current.gpsIntervalMs
             locationManager.requestLocationUpdates(
-                LocationManager.GPS_PROVIDER, 1000L, 0f, listener, Looper.getMainLooper(),
+                LocationManager.GPS_PROVIDER, interval, 0f, listener, Looper.getMainLooper(),
             )
             updating = true
-            if (!locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                AppLog.w(TAG, "GPS is turned off in the phone settings")
-            }
+            AppLog.i(TAG, "GPS updates every ${interval / 1000.0} s")
+            val enabled = locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+            TrackingSession.setLocationEnabled(enabled)
+            if (!enabled) AppLog.w(TAG, "GPS is turned off in the phone settings")
         } catch (e: SecurityException) {
             AppLog.e(TAG, "No location permission, stopping", e)
             stopSelf()
@@ -118,15 +125,24 @@ class TrackingService : Service() {
             while (isActive) {
                 val s = TrackingSession.state.value
                 if (s.status != TrackingSession.Status.IDLE) {
-                    val paused = if (s.status == TrackingSession.Status.PAUSED) " · Paused" else ""
-                    val text = "${Fmt.km(s.distanceM)} km · ${Fmt.duration(s.elapsedMs())}$paused"
-                    manager.notify(NOTIFICATION_ID, buildNotification(text))
+                    ticks++
+                    voice?.onTick(s)
+                    if (ticks % 5 == 0) {
+                        val paused = when {
+                            !s.locationEnabled -> " · Location is off"
+                            s.status == TrackingSession.Status.PAUSED -> " · Paused"
+                            s.autoPaused -> " · Auto-paused"
+                            else -> ""
+                        }
+                        val text = "${Fmt.distance(s.distanceM)} · ${Fmt.duration(s.elapsedMs())}$paused"
+                        manager.notify(NOTIFICATION_ID, buildNotification(text))
+                    }
                     // Every minute, write a GPS health line to the log.
-                    if (++ticks % 12 == 0) {
-                        AppLog.d("GPS", "${Fmt.km(s.distanceM)} km, accuracy ${s.lastAccuracy?.toInt() ?: "-"} m. ${TrackingSession.gpsSummary(s)}")
+                    if (ticks % 60 == 0) {
+                        AppLog.d("GPS", "${Fmt.distance(s.distanceM)}, accuracy ${s.lastAccuracy?.toInt() ?: "-"} m. ${TrackingSession.gpsSummary(s)}")
                     }
                 }
-                delay(5_000)
+                delay(1_000)
             }
         }
     }
@@ -162,6 +178,8 @@ class TrackingService : Service() {
         AppLog.i(TAG, "Foreground service stopped")
         if (updating) locationManager.removeUpdates(listener)
         updating = false
+        voice?.shutdown()
+        voice = null
         scope.cancel()
         super.onDestroy()
     }

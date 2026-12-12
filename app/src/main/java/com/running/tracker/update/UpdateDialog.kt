@@ -55,7 +55,7 @@ private fun UpdateDialog(release: Release) {
                 Text("Version ${release.version} is out. You have ${BuildConfig.VERSION_NAME}.")
                 if (release.notes.isNotBlank()) {
                     Text(
-                        release.notes.take(1500),
+                        plainNotes(release.notes).take(2000),
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier
                             .heightIn(max = 220.dp)
@@ -110,3 +110,19 @@ private fun UpdateDialog(release: Release) {
         },
     )
 }
+
+/** Turns GitHub Markdown release notes into readable plain text for the dialog. */
+internal fun plainNotes(markdown: String): String =
+    markdown.lines()
+        .filterNot { it.trim().startsWith("**Full Changelog**") }
+        .joinToString("\n") { line ->
+            var l = line.trimEnd()
+            l = l.replace(Regex("""^#{1,6}\s*"""), "")                       // headings
+            l = l.replace(Regex("""^(\s*)[-*+]\s+"""), "$1• ")              // bullets
+            l = l.replace(Regex("""\[([^\]]+)]\([^)]+\)"""), "$1")          // links -> text
+            l = l.replace("**", "").replace("__", "").replace("`", "")
+            l
+        }
+        .replace(Regex("""\n{3,}"""), "\n\n")
+        .trim()
+

@@ -1,0 +1,122 @@
+package com.running.tracker.settings
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.running.tracker.model.ActivityType
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+enum class Units(val label: String) {
+    METRIC("Metric (km, m)"),
+    IMPERIAL("Imperial (mi, ft)"),
+}
+
+enum class ThemeMode(val label: String) {
+    SYSTEM("Follow system"),
+    LIGHT("Light"),
+    DARK("Dark"),
+}
+
+enum class SpeedDisplay(val label: String) {
+    PACE("Pace (time per km/mi)"),
+    SPEED("Speed (km/h or mph)"),
+}
+
+/** Spoken updates during a recording. [distanceUnits] is in km or miles, depending on the units setting. */
+enum class VoiceInterval(val label: String, val distanceUnits: Double = 0.0, val minutes: Int = 0) {
+    OFF("Off"),
+    HALF("Every 0.5 km/mi", distanceUnits = 0.5),
+    ONE("Every 1 km/mi", distanceUnits = 1.0),
+    TWO("Every 2 km/mi", distanceUnits = 2.0),
+    FIVE("Every 5 km/mi", distanceUnits = 5.0),
+    MIN5("Every 5 minutes", minutes = 5),
+    MIN10("Every 10 minutes", minutes = 10),
+}
+
+data class AppSettings(
+    // Units & display
+    val units: Units = Units.METRIC,
+    val theme: ThemeMode = ThemeMode.SYSTEM,
+    val dynamicColor: Boolean = true,
+    val runDisplay: SpeedDisplay = SpeedDisplay.PACE,
+    val walkDisplay: SpeedDisplay = SpeedDisplay.PACE,
+    val rideDisplay: SpeedDisplay = SpeedDisplay.SPEED,
+    // Recording
+    val defaultType: ActivityType = ActivityType.RUN,
+    val gpsIntervalMs: Long = 1000L,
+    val maxAccuracyM: Int = 25,
+    val autoPause: Boolean = false,
+    val keepScreenOn: Boolean = false,
+    // Voice
+    val voice: VoiceInterval = VoiceInterval.OFF,
+    // App
+    val autoUpdateCheck: Boolean = true,
+) {
+    fun displayFor(type: ActivityType): SpeedDisplay = when (type) {
+        ActivityType.RUN -> runDisplay
+        ActivityType.WALK -> walkDisplay
+        ActivityType.RIDE -> rideDisplay
+    }
+}
+
+/** App settings, saved in SharedPreferences and exposed as a StateFlow. */
+object Settings {
+    private lateinit var prefs: SharedPreferences
+    private val _state = MutableStateFlow(AppSettings())
+    val state: StateFlow<AppSettings> = _state.asStateFlow()
+
+    /** Current values, for non-UI code (formatting, tracking). */
+    val current: AppSettings get() = _state.value
+
+    fun init(context: Context) {
+        prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        _state.value = load()
+    }
+
+    fun update(transform: (AppSettings) -> AppSettings) {
+        val next = transform(_state.value)
+        _state.value = next
+        if (::prefs.isInitialized) save(next)
+    }
+
+    private fun load(): AppSettings {
+        val d = AppSettings()
+        return AppSettings(
+            units = enumOr(prefs.getString("units", null), d.units),
+            theme = enumOr(prefs.getString("theme", null), d.theme),
+            dynamicColor = prefs.getBoolean("dynamicColor", d.dynamicColor),
+            runDisplay = enumOr(prefs.getString("runDisplay", null), d.runDisplay),
+            walkDisplay = enumOr(prefs.getString("walkDisplay", null), d.walkDisplay),
+            rideDisplay = enumOr(prefs.getString("rideDisplay", null), d.rideDisplay),
+            defaultType = enumOr(prefs.getString("defaultType", null), d.defaultType),
+            gpsIntervalMs = prefs.getLong("gpsIntervalMs", d.gpsIntervalMs),
+            maxAccuracyM = prefs.getInt("maxAccuracyM", d.maxAccuracyM),
+            autoPause = prefs.getBoolean("autoPause", d.autoPause),
+            keepScreenOn = prefs.getBoolean("keepScreenOn", d.keepScreenOn),
+            voice = enumOr(prefs.getString("voice", null), d.voice),
+            autoUpdateCheck = prefs.getBoolean("autoUpdateCheck", d.autoUpdateCheck),
+        )
+    }
+
+    private fun save(s: AppSettings) {
+        prefs.edit()
+            .putString("units", s.units.name)
+            .putString("theme", s.theme.name)
+            .putBoolean("dynamicColor", s.dynamicColor)
+            .putString("runDisplay", s.runDisplay.name)
+            .putString("walkDisplay", s.walkDisplay.name)
+            .putString("rideDisplay", s.rideDisplay.name)
+            .putString("defaultType", s.defaultType.name)
+            .putLong("gpsIntervalMs", s.gpsIntervalMs)
+            .putInt("maxAccuracyM", s.maxAccuracyM)
+            .putBoolean("autoPause", s.autoPause)
+            .putBoolean("keepScreenOn", s.keepScreenOn)
+            .putString("voice", s.voice.name)
+            .putBoolean("autoUpdateCheck", s.autoUpdateCheck)
+            .apply()
+    }
+
+    private inline fun <reified T : Enum<T>> enumOr(name: String?, default: T): T =
+        name?.let { n -> enumValues<T>().firstOrNull { it.name == n } } ?: default
+}

@@ -43,11 +43,19 @@ android {
     }
 
     buildTypes {
+        // Test builds install as a separate app ("Running Dev", purple icon) with its own data,
+        // so they never replace or touch the stable app.
         getByName("debug") {
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-dev"
+            resValue("string", "app_name", "Running Dev")
+            resValue("color", "ic_launcher_bg", "#6A1B9A")
             signingConfigs.findByName("shared")?.let { signingConfig = it }
         }
         getByName("release") {
             isMinifyEnabled = false
+            resValue("string", "app_name", "Running")
+            resValue("color", "ic_launcher_bg", "#00897B")
             signingConfig = signingConfigs.findByName("shared") ?: signingConfigs.getByName("debug")
         }
     }
@@ -74,4 +82,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    // One-tap "Turn on location" dialog (falls back to system settings without Google Play services)
+    implementation("com.google.android.gms:play-services-location:21.3.0")
 }

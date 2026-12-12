@@ -1,4 +1,3 @@
 <resources>
     <style name="Theme.Running" parent="android:Theme.Material.Light.NoActionBar" />
-    <color name="ic_launcher_bg">#00897B</color>
 </resources>

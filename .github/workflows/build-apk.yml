@@ -1,9 +1,14 @@
 name: Build APK
 
-# Manual test build only (Actions tab → Build APK → Run workflow, pick a branch).
-# Releases are built automatically by release.yml when a v* tag is created.
+# Manual test build (Actions tab → Build APK → Run workflow, pick a branch).
+# It installs as a separate "Running Dev" app and is published as the "Development build"
+# pre-release, so you can download it straight from the Releases page on your phone.
+# Installed apps never offer it as an update. Stable releases come from release.yml (v* tags).
 on:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -36,3 +41,15 @@ jobs:
         with:
           name: running-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish as the "Development build" pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SHORT=$(git rev-parse --short HEAD)
+          cp app/build/outputs/apk/debug/app-debug.apk "running-dev-$SHORT.apk"
+          gh release delete dev --yes --cleanup-tag 2>/dev/null || true
+          gh release create dev "running-dev-$SHORT.apk" --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "Development build ($GITHUB_REF_NAME, $SHORT)" \
+            --notes "Test build of branch \`$GITHUB_REF_NAME\` at commit $SHORT. Installs as a separate app, **Running Dev**, next to the stable one."

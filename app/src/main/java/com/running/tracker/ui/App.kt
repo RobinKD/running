@@ -5,12 +5,13 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -23,26 +24,32 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import com.running.tracker.data.ImportResult
-import com.running.tracker.data.Importer
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import com.running.tracker.update.UpdatePrompt
-import com.running.tracker.update.Updates
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.running.tracker.data.ActivityStore
+import com.running.tracker.data.ImportResult
+import com.running.tracker.data.Importer
+import com.running.tracker.settings.Settings
+import com.running.tracker.settings.ThemeMode
+import com.running.tracker.update.UpdatePrompt
+import com.running.tracker.update.Updates
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private sealed interface Screen {
     data object Record : Screen
     data object History : Screen
+    data object Settings : Screen
     data object Log : Screen
     data class Detail(val id: String) : Screen
 }
@@ -50,9 +57,14 @@ private sealed interface Screen {
 @Composable
 fun RunningTheme(content: @Composable () -> Unit) {
     val context = LocalContext.current
-    val dark = isSystemInDarkTheme()
+    val settings by Settings.state.collectAsState()
+    val dark = when (settings.theme) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
     val scheme = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+        settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         dark -> darkColorScheme(primary = Color(0xFF4DB6AC))
         else -> lightColorScheme(primary = Color(0xFF00897B))
@@ -65,7 +77,7 @@ fun RunningApp(store: ActivityStore) {
     var screen by remember { mutableStateOf<Screen>(Screen.Record) }
     val context = LocalContext.current
 
-    // Look for a newer GitHub release once per app launch (silent if none or offline).
+    // Look for a newer GitHub release once per app launch (silent if none, offline or disabled).
     LaunchedEffect(Unit) { Updates.check(context, manual = false) }
     UpdatePrompt()
     StartupNotice(onOpenLog = { screen = Screen.Log })
@@ -88,9 +100,10 @@ fun RunningApp(store: ActivityStore) {
         )
     }
 
+    val isSubScreen = screen is Screen.Detail || screen == Screen.Log
     Scaffold(
         bottomBar = {
-            if (screen !is Screen.Detail) {
+            if (!isSubScreen) {
                 NavigationBar {
                     NavigationBarItem(
                         selected = screen == Screen.Record,
@@ -105,10 +118,10 @@ fun RunningApp(store: ActivityStore) {
                         label = { Text("Activities") },
                     )
                     NavigationBarItem(
-                        selected = screen == Screen.Log,
-                        onClick = { screen = Screen.Log },
-                        icon = { Icon(Icons.Filled.Info, contentDescription = null) },
-                        label = { Text("Log") },
+                        selected = screen == Screen.Settings,
+                        onClick = { screen = Screen.Settings },
+                        icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                        label = { Text("Settings") },
                     )
                 }
             }
@@ -118,7 +131,11 @@ fun RunningApp(store: ActivityStore) {
             when (val s = screen) {
                 Screen.Record -> RecordScreen(store, onSaved = { id -> screen = Screen.Detail(id) })
                 Screen.History -> HistoryScreen(store, onOpen = { id -> screen = Screen.Detail(id) })
-                Screen.Log -> LogScreen()
+                Screen.Settings -> SettingsScreen(onOpenLog = { screen = Screen.Log })
+                Screen.Log -> {
+                    BackHandler { screen = Screen.Settings }
+                    LogScreen(onBack = { screen = Screen.Settings })
+                }
                 is Screen.Detail -> {
                     BackHandler { screen = Screen.History }
                     DetailScreen(store, s.id, onBack = { screen = Screen.History })
@@ -128,19 +145,42 @@ fun RunningApp(store: ActivityStore) {
     }
 }
 
-/** A labelled number, used everywhere for stats. */
+/** A labelled value, used everywhere for stats. */
 @Composable
-fun StatTile(label: String, value: String, modifier: Modifier = Modifier, big: Boolean = false) {
+fun StatTile(label: String, value: String, modifier: Modifier = Modifier, big: Boolean = false, compact: Boolean = false) {
+    StatTile(label, Measure(value, ""), modifier, big, compact)
+}
+
+/** A labelled value with its unit shown smaller, e.g. "12:34 min" or "5.123 km". */
+@Composable
+fun StatTile(label: String, measure: Measure, modifier: Modifier = Modifier, big: Boolean = false, compact: Boolean = false) {
+    val valueSize = when {
+        big -> 44.sp
+        compact -> 18.sp
+        else -> 24.sp
+    }
     Column(modifier) {
         Text(
             label,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Text(
-            value,
-            fontSize = if (big) 44.sp else 24.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                measure.value,
+                fontSize = valueSize,
+                maxLines = 1,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (measure.unit.isNotEmpty()) {
+                Text(
+                    measure.unit,
+                    fontSize = if (big) 18.sp else if (compact) 11.sp else 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    modifier = Modifier.padding(start = 3.dp, bottom = if (big) 8.dp else 3.dp),
+                )
+            }
+        }
     }
 }

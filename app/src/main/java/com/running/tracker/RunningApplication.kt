@@ -9,6 +9,7 @@ class RunningApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         AppLog.init(this)
+        com.running.tracker.settings.Settings.init(this)
 
         // Save crash details to the log before Android shows "Running has stopped".
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
