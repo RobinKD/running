@@ -1,9 +1,8 @@
 name: Build APK
 
-# Test build on every push to a branch. Download it from the run's Artifacts.
+# Manual test build only (Actions tab → Build APK → Run workflow, pick a branch).
+# Releases are built automatically by release.yml when a v* tag is created.
 on:
-  push:
-    branches: ["**"]
   workflow_dispatch:
 
 jobs:

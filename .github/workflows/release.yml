@@ -41,7 +41,27 @@ jobs:
           RUNNING_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           RUNNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           RUNNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: running-*.apk
-          generate_release_notes: true
+      # Release text, in order of preference:
+      #  1. Release created on the GitHub website: its description is kept, the APK is attached.
+      #  2. Annotated tag pushed with git (git tag -a v1.2.0 -m "..."): the tag message is used.
+      #  3. Otherwise GitHub generates notes from the commits.
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="${TAG#v}"
+          APK="running-$VERSION.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
+          else
+            git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+            if [ "$(git cat-file -t "$TAG")" = "tag" ]; then
+              git tag -l --format='%(contents)' "$TAG" > notes.md
+            fi
+            if [ -s notes.md ]; then
+              gh release create "$TAG" "$APK" --title "Running $VERSION" --notes-file notes.md
+            else
+              gh release create "$TAG" "$APK" --title "Running $VERSION" --generate-notes
+            fi
+          fi
