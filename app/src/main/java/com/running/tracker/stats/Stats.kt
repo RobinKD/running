@@ -1,0 +1,161 @@
+package com.running.tracker.stats
+
+import com.running.tracker.model.ActivityType
+import com.running.tracker.model.TrackPoint
+import kotlin.math.asin
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+object Geo {
+    private const val EARTH_RADIUS_M = 6_371_008.8
+
+    fun distanceM(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLon = Math.toRadians(lon2 - lon1)
+        val a = sin(dLat / 2).pow(2) +
+            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2).pow(2)
+        return 2 * EARTH_RADIUS_M * asin(sqrt(a.coerceIn(0.0, 1.0)))
+    }
+
+    fun distanceM(a: TrackPoint, b: TrackPoint): Double = distanceM(a.lat, a.lon, b.lat, b.lon)
+}
+
+/**
+ * Elevation gain from noisy GPS altitude: smooth with an exponential moving average,
+ * then only count climbs once they exceed [thresholdM] (hysteresis), so jitter doesn't add up.
+ */
+class ElevationGain(
+    private val thresholdM: Double = 3.0,
+    private val alpha: Double = 0.25,
+) {
+    private var smoothed: Double? = null
+    private var reference: Double? = null
+
+    var gainM: Double = 0.0
+        private set
+
+    fun add(altitude: Double) {
+        val s = smoothed?.let { it + alpha * (altitude - it) } ?: altitude
+        smoothed = s
+        val ref = reference
+        if (ref == null) {
+            reference = s
+            return
+        }
+        if (s - ref >= thresholdM) {
+            gainM += s - ref
+            reference = s
+        } else if (ref - s >= thresholdM) {
+            reference = s
+        }
+    }
+}
+
+/** Cumulative distance and moving time at each track point. */
+data class ProfilePoint(val distM: Double, val movingMs: Long, val alt: Double?)
+
+data class Split(val index: Int, val distanceM: Double, val movingMs: Long, val elevDeltaM: Double?)
+
+object Stats {
+    /** Below this speed between two fixes, the time is treated as stopped. */
+    const val MOVING_SPEED_MPS = 0.5
+
+    fun profile(points: List<TrackPoint>): List<ProfilePoint> {
+        val out = ArrayList<ProfilePoint>(points.size)
+        var dist = 0.0
+        var moving = 0L
+        for (i in points.indices) {
+            val p = points[i]
+            if (i > 0) {
+                val q = points[i - 1]
+                if (q.segment == p.segment) {
+                    val step = Geo.distanceM(q, p)
+                    val dt = p.time - q.time
+                    dist += step
+                    if (dt > 0 && step / (dt / 1000.0) >= MOVING_SPEED_MPS) moving += dt
+                }
+            }
+            out += ProfilePoint(dist, moving, p.alt)
+        }
+        return out
+    }
+
+    fun splits(profile: List<ProfilePoint>, splitM: Double = 1000.0): List<Split> {
+        if (profile.size < 2) return emptyList()
+        val result = ArrayList<Split>()
+        var startDist = 0.0
+        var startTime = 0.0
+        var startAlt = profile.first().alt
+        var next = splitM
+        for (i in 1 until profile.size) {
+            val a = profile[i - 1]
+            val b = profile[i]
+            while (b.distM >= next) {
+                val span = b.distM - a.distM
+                val f = if (span > 0) (next - a.distM) / span else 1.0
+                val t = a.movingMs + f * (b.movingMs - a.movingMs)
+                val alt = interpolate(a.alt, b.alt, f)
+                result += Split(result.size + 1, splitM, (t - startTime).toLong(), delta(startAlt, alt))
+                startDist = next
+                startTime = t
+                startAlt = alt
+                next += splitM
+            }
+        }
+        val last = profile.last()
+        val remaining = last.distM - startDist
+        if (remaining >= 50.0) {
+            result += Split(
+                result.size + 1, remaining,
+                (last.movingMs - startTime).toLong(), delta(startAlt, last.alt),
+            )
+        }
+        return result
+    }
+
+    /** Fastest time to cover [targetM] anywhere in the activity (two-pointer sweep). */
+    fun bestEffortMs(profile: List<ProfilePoint>, targetM: Double): Long? {
+        if (profile.size < 2 || profile.last().distM < targetM) return null
+        var best = Long.MAX_VALUE
+        var i = 0
+        for (j in profile.indices) {
+            while (i + 1 < j && profile[j].distM - profile[i + 1].distM >= targetM) i++
+            val dd = profile[j].distM - profile[i].distM
+            if (dd >= targetM) {
+                val dt = profile[j].movingMs - profile[i].movingMs
+                // Scale down slightly when the window overshoots the target distance.
+                val estimate = (dt * targetM / dd).toLong()
+                if (estimate in 1 until best) best = estimate
+            }
+        }
+        return best.takeIf { it != Long.MAX_VALUE }
+    }
+
+    fun effortDistances(type: ActivityType): List<Int> = when (type) {
+        ActivityType.RIDE -> listOf(10_000, 20_000, 40_000, 100_000)
+        else -> listOf(400, 1_000, 1_609, 5_000, 10_000, 21_097, 42_195)
+    }
+
+    fun effortLabel(meters: Int): String = when (meters) {
+        400 -> "400 m"
+        1_609 -> "1 mile"
+        21_097 -> "Half marathon"
+        42_195 -> "Marathon"
+        else -> "${meters / 1000}K"
+    }
+
+    private fun interpolate(a: Double?, b: Double?, f: Double): Double? =
+        if (a != null && b != null) a + (b - a) * f else b ?: a
+
+    private fun delta(from: Double?, to: Double?): Double? =
+        if (from != null && to != null) to - from else null
+
+    fun minOf(a: Long?, b: Long?): Long? = when {
+        a == null -> b
+        b == null -> a
+        else -> min(a, b)
+    }
+}
