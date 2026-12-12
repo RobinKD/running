@@ -160,7 +160,13 @@ class TrackingService : Service() {
                     }
                     // Every minute, write a GPS health line to the log.
                     if (ticks % 60 == 0) {
-                        AppLog.d("GPS", "${Fmt.distance(s.distanceM)}, accuracy ${s.lastAccuracy?.toInt() ?: "-"} m. ${TrackingSession.gpsSummary(s)}")
+                        AppLog.d(
+                            "GPS",
+                            "${Fmt.distance(s.distanceM)}, accuracy ${s.lastAccuracy?.toInt() ?: "-"} m, " +
+                                "speed ${"%.1f".format(java.util.Locale.US, s.currentSpeedMps ?: 0.0)} m/s, " +
+                                "distance from ${s.source.label}, steps ${if (s.stepsActive) s.steps.toString() else "off"}. " +
+                                TrackingSession.gpsSummary(s),
+                        )
                     }
                 }
                 delay(1_000)

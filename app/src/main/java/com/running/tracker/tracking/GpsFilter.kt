@@ -136,11 +136,9 @@ class GpsFilter(
         north.updatePosition(y, r)
 
         val doppler: Double? = if (loc.hasSpeed()) loc.speed.toDouble() else null
-        // With a weak signal the Doppler speed itself gets noisy: only call it movement when
-        // it clearly exceeds its own reported uncertainty.
-        val speedUncertainty = if (loc.hasSpeedAccuracy()) loc.speedAccuracyMetersPerSecond.toDouble() else 0.0
-        val stopThreshold = maxOf(STOP_SPEED_MPS, 1.5 * speedUncertainty)
-        val stoppedByDoppler = doppler != null && doppler < stopThreshold
+        // Note: phones often report a speed uncertainty around 1 m/s even with a good fix, so it
+        // must not raise this threshold (that made slow walking look like standing still).
+        val stoppedByDoppler = doppler != null && doppler < STOP_SPEED_MPS
         if (doppler != null) {
             if (stoppedByDoppler) {
                 east.updateVelocity(0.0, STOPPED_VELOCITY_VAR)
@@ -185,6 +183,7 @@ class GpsFilter(
     )
 
     companion object {
+        /** Slowest speed counted as moving: well below a slow walk (~0.8 m/s). */
         const val STOP_SPEED_MPS = 0.4
         private const val METERS_PER_DEG_LAT = 111_320.0
         private const val MAX_GAP_S = 15.0

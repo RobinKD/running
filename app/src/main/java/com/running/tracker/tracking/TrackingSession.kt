@@ -86,7 +86,9 @@ object TrackingSession {
     private const val AUTO_PAUSE_AFTER_MS = 5_000L
     private const val SPEED_SMOOTHING = 0.3
     /** No new step for this long = not moving (allows for steps the sensor delivers late). */
-    private const val STEP_IDLE_MS = 4_000L
+    private const val STEP_IDLE_MS = 6_000L
+    /** GPS speed this clear overrides a silent step counter (it may be batching or miss slow steps). */
+    private const val CLEAR_GPS_SPEED_MPS = 1.0
     /** With steps available, GPS distance is only trusted at this accuracy or better. */
     private const val GOOD_ACCURACY_M = 12f
     /** Steps count as distance on their own when no GPS fix arrived for this long. */
@@ -224,6 +226,7 @@ object TrackingSession {
     fun onSteps(total: Int) {
         if (total <= stepsTotal) return
         val now = System.currentTimeMillis()
+        if (lastStepAt == 0L) AppLog.i("Steps", "Step counter is delivering steps")
         stepsTotal = total
         lastStepAt = now
         stepHistory.addLast(now to total)
@@ -308,12 +311,17 @@ object TrackingSession {
 
         // 3. Decide where the distance comes from.
         val withSteps = usesSteps(s)
-        val stepping = withSteps && lastStepAt > 0 && now - lastStepAt <= STEP_IDLE_MS
+        // The step counter only gets the last word once it has proven it works in this
+        // recording, and never against a clear, accurate GPS movement.
+        val stepsAlive = withSteps && lastStepAt > 0
+        val stepping = stepsAlive && now - lastStepAt <= STEP_IDLE_MS
+        val gpsGood = gpsMoving && (acc ?: Float.MAX_VALUE) <= GOOD_ACCURACY_M
+        val gpsClearlyMoving = gpsGood && (out?.speedMps ?: 0.0) >= CLEAR_GPS_SPEED_MPS
         val source = when {
-            withSteps && !stepping -> Source.STOPPED
-            withSteps && gpsMoving && (acc ?: Float.MAX_VALUE) <= GOOD_ACCURACY_M -> Source.GPS
-            withSteps -> Source.STEPS
-            !good -> null // GPS only and no usable fix: nothing to update
+            stepping && gpsGood -> Source.GPS
+            stepping -> Source.STEPS
+            stepsAlive && !gpsClearlyMoving -> Source.STOPPED // phone still: ignore GPS drift
+            !good -> null // no usable fix: nothing to update
             gpsMoving -> Source.GPS
             else -> Source.STOPPED
         }
@@ -351,7 +359,7 @@ object TrackingSession {
                     else -> Geo.distanceM(prev.lat, prev.lon, o.lat, o.lon)
                 }
                 val stepsDelta = stepsTotal - stepsCounted
-                if (withSteps && !reanchor) s = s.copy(strideM = learnStride(s.strideM, step, stepsDelta))
+                if (stepsAlive && !reanchor) s = s.copy(strideM = learnStride(s.strideM, step, stepsDelta))
                 stepsCounted = stepsTotal
                 reanchor = false
                 setSource(Source.GPS)
