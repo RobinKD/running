@@ -26,6 +26,8 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
         buildConfigField("String", "GITHUB_REPO", "\"$githubRepo\"")
+        // Phones only (ARM): the map engine's native code for x86 emulators would double the APK size.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     // The release key comes from environment variables (set by GitHub Actions from secrets).
