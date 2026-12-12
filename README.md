@@ -5,6 +5,7 @@ No account, no ads, no server: your activities stay on your phone.
 
 - Live time, distance, pace or speed, elevation and cadence, with voice updates if you want them
 - Accurate distance even on short or slow outings: GPS filtering plus the phone's step counter, so standing still adds nothing
+- Your route on an OpenStreetMap map, live while recording and full screen afterwards
 - Charts for pace, grade-adjusted pace, speed, elevation, grade, cadence and stride; splits and best efforts
 - Progress: weekly, monthly and yearly totals, streaks, best efforts over time
 - Fitness from pace alone: training load, Fitness/Fatigue/Form, VO2max estimate and race predictions

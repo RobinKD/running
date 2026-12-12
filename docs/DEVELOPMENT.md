@@ -49,8 +49,8 @@ Fixes less accurate than the **GPS accuracy filter** setting (default 25 m) are 
 The phone's hardware step counter (needs the "physical activity" permission) is combined with GPS:
 
 - **No steps for 4 s:** you're standing still. No distance is added, however much the GPS drifts. This removes the ±15 m wandering that used to add distance while the phone sat still.
-- **Stepping with a good fix** (accuracy ≤ 12 m): GPS distance is used, and the stride length is learned from it (metres per step, saved separately for runs and walks after each activity).
-- **Stepping with a weak or missing fix:** steps × learned stride. Indoors or on a treadmill, steps alone give the distance.
+- **Stepping with a good fix** (accuracy ≤ 20 m): GPS distance is used, and the stride length is learned from it (metres per step, saved separately for runs and walks after each activity).
+- **Stepping with a weak or missing fix:** steps × learned stride. Track points are still stored every 3 s (best known position plus step distance), so charts and the map keep working. Indoors or on a treadmill, steps alone give the distance.
 
 Each track point stores the cumulative distance and step count measured live, so saved stats, charts, splits and TCX export use the combined distance. Rides and phones without a step counter use GPS only. When the Doppler speed's own reported uncertainty is large, the "moving" threshold rises with it.
 
@@ -63,6 +63,10 @@ Estimated from pace and terrain alone, without heart rate:
 - **Fitness** is the 42-day exponentially weighted average of daily load, **Fatigue** the 7-day one, and **Form** = Fitness − Fatigue.
 
 Activities saved by older versions get these statistics computed the first time the Progress tab opens.
+
+### Map (`ui/Maps.kt`)
+
+Maps use MapLibre Android with OpenFreeMap vector tiles: OpenStreetMap data, free, no API key, attribution shown on the map. The style is chosen in Settings (Liberty, Bright, Positron, or no map). The activity screen shows a static preview; tap it for a full-screen map you can pan and zoom. While recording, an optional live map follows your position. If the map can't load (offline), the simple drawing is shown instead. Only ARM native code is shipped, which keeps the APK at about 32 MB instead of 58 MB.
 
 ### Auto-pause
 
@@ -99,7 +103,8 @@ What the GPS messages mean:
 | `data/Gpx.kt`, `data/Tcx.kt` | GPX and TCX writers |
 | `data/TrackImport.kt`, `data/Importer.kt` | GPX/TCX/ZIP import |
 | `ui/Fmt.kt` | Unit-aware formatting (metric/imperial, adaptive units) |
-| `ui/Charts.kt` | Line chart with axes and grid |
+| `ui/Charts.kt` | Line and bar charts with axes and grid |
+| `ui/Maps.kt` | OpenStreetMap route map (MapLibre) |
 | `ui/Location.kt` | "Turn on location" prompt, GPS status before starting |
 | `ui/*Screen.kt` | Record, Activities, Activity detail, Progress, Settings, Log |
 | `ui/ActivityCharts.kt` | Chart picker on the activity screen |
