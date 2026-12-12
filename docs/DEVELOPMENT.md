@@ -44,6 +44,26 @@ Simulated results, with realistic noise and 20 runs averaged per scenario:
 
 Fixes less accurate than the **GPS accuracy filter** setting (default 25 m) are ignored, as are positions wildly inconsistent with the expected one (outliers). After a manual pause the filter restarts, and no distance is counted across the pause.
 
+### Step counter (runs and walks)
+
+The phone's hardware step counter (needs the "physical activity" permission) is combined with GPS:
+
+- **No steps for 4 s:** you're standing still. No distance is added, however much the GPS drifts. This removes the ±15 m wandering that used to add distance while the phone sat still.
+- **Stepping with a good fix** (accuracy ≤ 12 m): GPS distance is used, and the stride length is learned from it (metres per step, saved separately for runs and walks after each activity).
+- **Stepping with a weak or missing fix:** steps × learned stride. Indoors or on a treadmill, steps alone give the distance.
+
+Each track point stores the cumulative distance and step count measured live, so saved stats, charts, splits and TCX export use the combined distance. Rides and phones without a step counter use GPS only. When the Doppler speed's own reported uncertainty is large, the "moving" threshold rises with it.
+
+### Fitness and training load (`stats/Fitness.kt`)
+
+Estimated from pace and terrain alone, without heart rate:
+
+- **VO2max estimate:** Jack Daniels' VDOT from your best run efforts of 1 mile or more in the last 90 days. From it come the **threshold pace** and **race predictions** (checked against Daniels' tables: a 20:00 5K gives VDOT 49.8; VDOT 50 gives a threshold pace of 4:15/km).
+- **Training load** per activity, TSS-style: hours × intensity² × 100. Intensity is the intensity-weighted (4th-power mean of 30 s), grade-adjusted (Minetti energy cost) speed divided by your threshold speed at the time. Rides use about 95% of your best 20 km speed as their threshold.
+- **Fitness** is the 42-day exponentially weighted average of daily load, **Fatigue** the 7-day one, and **Form** = Fitness − Fatigue.
+
+Activities saved by older versions get these statistics computed the first time the Progress tab opens.
+
 ### Auto-pause
 
 With auto-pause on, the timer stops after 5 s of standing still (as detected by the GPS) and restarts as soon as you move.
@@ -70,6 +90,9 @@ What the GPS messages mean:
 | `tracking/TrackingSession.kt` | Live state, auto-pause, distance and elevation |
 | `tracking/GpsFilter.kt` | Kalman filter and standing-still detection |
 | `tracking/VoiceCoach.kt` | Spoken updates (text-to-speech) |
+| `tracking/StepCounter.kt` | Hardware step counter |
+| `stats/Analysis.kt` | Grade, grade-adjusted pace, rolling speed, cadence, stride |
+| `stats/Fitness.kt` | VDOT, threshold, training load, Fitness/Fatigue/Form |
 | `settings/Settings.kt` | User settings, saved in SharedPreferences |
 | `stats/Stats.kt` | Distance, elevation gain, splits, best efforts |
 | `data/ActivityStore.kt` | Activities saved as JSON in app storage; export |
@@ -78,10 +101,11 @@ What the GPS messages mean:
 | `ui/Fmt.kt` | Unit-aware formatting (metric/imperial, adaptive units) |
 | `ui/Charts.kt` | Line chart with axes and grid |
 | `ui/Location.kt` | "Turn on location" prompt, GPS status before starting |
-| `ui/*Screen.kt` | Record, Activities, Activity detail, Settings, Log |
+| `ui/*Screen.kt` | Record, Activities, Activity detail, Progress, Settings, Log |
+| `ui/ActivityCharts.kt` | Chart picker on the activity screen |
 | `update/*` | GitHub release check, download and install |
 | `log/AppLog.kt` | On-device log, crash capture, log export |
 
 ## Screenshots for the README
 
-Put phone screenshots in `docs/screenshots/` named `record.png`, `activity.png`, `activities.png` and `settings.png`. The README shows them automatically.
+Put phone screenshots in `docs/screenshots/` named `record.png`, `activity.png`, `progress.png` and `settings.png`. The README shows them automatically.

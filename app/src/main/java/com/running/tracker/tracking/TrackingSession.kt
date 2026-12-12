@@ -336,7 +336,8 @@ object TrackingSession {
                 }
                 setSource(Source.STOPPED)
                 val speed = (s.currentSpeedMps ?: 0.0) * (1 - SPEED_SMOOTHING)
-                _state.value = s.copy(currentSpeedMps = speed, source = Source.STOPPED)
+                val cadence = if (now - lastStepAt > STEP_IDLE_MS) null else s.cadenceSpm
+                _state.value = s.copy(currentSpeedMps = speed, cadenceSpm = cadence, source = Source.STOPPED)
             }
 
             Source.GPS -> {
