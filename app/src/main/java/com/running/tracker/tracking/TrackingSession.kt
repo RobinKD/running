@@ -90,7 +90,9 @@ object TrackingSession {
     /** GPS speed this clear overrides a silent step counter (it may be batching or miss slow steps). */
     private const val CLEAR_GPS_SPEED_MPS = 1.0
     /** With steps available, GPS distance is only trusted at this accuracy or better. */
-    private const val GOOD_ACCURACY_M = 12f
+    private const val GOOD_ACCURACY_M = 20f
+    /** In step mode, store a track point at least this often (for charts and the map). */
+    private const val STEP_POINT_INTERVAL_MS = 3_000L
     /** Steps count as distance on their own when no GPS fix arrived for this long. */
     private const val NO_FIX_MS = 3_000L
     private const val CADENCE_WINDOW_MS = 20_000L
@@ -244,6 +246,10 @@ object TrackingSession {
             stoppedSince = 0L
             if (s.autoPaused) s = autoResume(s, now)
             s = addStepDistance(s)
+            val last = points.lastOrNull()
+            if (last != null && now - last.time >= STEP_POINT_INTERVAL_MS) {
+                s = addPoint(s, last.copy(time = now, alt = null, dist = s.distanceM, steps = total, segment = segment), 0.0)
+            }
         }
         _state.value = s
     }
@@ -378,8 +384,12 @@ object TrackingSession {
                 stoppedSince = 0L
                 if (s.autoPaused) s = autoResume(s, now)
                 s = addStepDistance(s)
-                if (points.isEmpty() && good) {
-                    s = addPoint(s, TrackPoint(out!!.lat, out.lon, alt, now, acc ?: 0f, segment, s.distanceM, stepsTotal), 0.0)
+                // Keep recording points (best known position + step distance) so charts and the map work.
+                val lat = if (good) out!!.lat else points.lastOrNull()?.lat
+                val lon = if (good) out!!.lon else points.lastOrNull()?.lon
+                val lastTime = points.lastOrNull()?.time ?: 0L
+                if (lat != null && lon != null && now - lastTime >= STEP_POINT_INTERVAL_MS) {
+                    s = addPoint(s, TrackPoint(lat, lon, alt, now, acc ?: 0f, segment, s.distanceM, stepsTotal), 0.0)
                 }
                 _state.value = s
             }

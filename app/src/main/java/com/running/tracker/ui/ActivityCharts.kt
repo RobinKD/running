@@ -42,7 +42,10 @@ private class ChartSeries(val xs: List<Double>, val ys: List<Double>, val low: D
 /** Chart picker for one activity, with distance or time on the X axis. */
 @Composable
 fun ActivityCharts(profile: List<ProfilePoint>, type: ActivityType) {
-    if (profile.size < 3) return
+    if (profile.size < 3) {
+        Text("Not enough points were recorded in this activity to draw charts.", style = MaterialTheme.typography.bodyMedium)
+        return
+    }
     val units = Settings.state.value.units
     val hasAlt = remember(profile) { profile.count { it.alt != null } >= 3 }
     val hasSteps = remember(profile) { profile.count { it.steps != null } >= 3 && (profile.last().steps ?: 0) > 0 }
@@ -53,13 +56,23 @@ fun ActivityCharts(profile: List<ProfilePoint>, type: ActivityType) {
         if (hasAlt) { add(ChartKind.ELEVATION); add(ChartKind.GRADE) }
         if (hasSteps) { add(ChartKind.CADENCE); add(ChartKind.STRIDE) }
     }
+    // Only offer charts that have something to show.
+    val available = remember(profile, units) { kinds.filter { buildSeries(profile, it, byTime = false) != null } }
+    if (available.isEmpty()) {
+        Text(
+            if ((profile.lastOrNull()?.distM ?: 0.0) < 1.0) "No movement was recorded in this activity, so there's nothing to chart."
+            else "This activity is too short to chart.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        return
+    }
     var kind by remember { mutableStateOf(if (Fmt.usesPace(type) && type != ActivityType.RIDE) ChartKind.PACE else ChartKind.SPEED) }
-    if (kind !in kinds) kind = kinds.first()
+    if (kind !in available) kind = available.first()
     var byTime by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            kinds.forEach { k -> FilterChip(selected = k == kind, onClick = { kind = k }, label = { Text(k.label) }) }
+            available.forEach { k -> FilterChip(selected = k == kind, onClick = { kind = k }, label = { Text(k.label) }) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = !byTime, onClick = { byTime = false }, label = { Text("By distance") })
@@ -128,14 +141,18 @@ private fun axisLabel(v: Double): String = when {
 private const val MAX_POINTS = 300
 
 private fun buildSeries(profile: List<ProfilePoint>, kind: ChartKind, byTime: Boolean): ChartSeries? {
+    // 30 s averaging, shorter for short activities so they still get a chart.
+    val totalS = (profile.lastOrNull()?.movingMs ?: 0L) / 1000.0
+    val window = (totalS / 8).coerceIn(5.0, 30.0)
+    val cadenceWindow = ((profile.last().time - profile.first().time) / 1000.0 / 8).coerceIn(10.0, 30.0)
     val raw: List<Double?> = when (kind) {
-        ChartKind.PACE -> Analysis.rollingSpeed(profile).map { v -> v?.takeIf { it >= 0.3 }?.let { Fmt.bigUnitM / it } }
-        ChartKind.GAP -> Analysis.rollingSpeed(profile, gradeAdjusted = true).map { v -> v?.takeIf { it >= 0.3 }?.let { Fmt.bigUnitM / it } }
-        ChartKind.SPEED -> Analysis.rollingSpeed(profile).map { v -> v?.let { Fmt.speedValue(it) } }
+        ChartKind.PACE -> Analysis.rollingSpeed(profile, window).map { v -> v?.takeIf { it >= 0.3 }?.let { Fmt.bigUnitM / it } }
+        ChartKind.GAP -> Analysis.rollingSpeed(profile, window, gradeAdjusted = true).map { v -> v?.takeIf { it >= 0.3 }?.let { Fmt.bigUnitM / it } }
+        ChartKind.SPEED -> Analysis.rollingSpeed(profile, window).map { v -> v?.let { Fmt.speedValue(it) } }
         ChartKind.ELEVATION -> Analysis.smoothedAltitude(profile).map { a -> a?.let { Fmt.elevationValue(it) } }
         ChartKind.GRADE -> Analysis.grades(profile).map { g -> g?.let { it * 100 } }
-        ChartKind.CADENCE -> Analysis.cadence(profile).map { c -> c?.takeIf { it > 20 } }
-        ChartKind.STRIDE -> Analysis.strideLength(profile).map { s ->
+        ChartKind.CADENCE -> Analysis.cadence(profile, cadenceWindow).map { c -> c?.takeIf { it > 20 } }
+        ChartKind.STRIDE -> Analysis.strideLength(profile, cadenceWindow).map { s ->
             s?.let { if (Settings.current.units == Units.IMPERIAL) it * 3.28084 else it }
         }
     }
