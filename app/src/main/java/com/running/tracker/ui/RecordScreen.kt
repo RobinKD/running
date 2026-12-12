@@ -42,6 +42,7 @@ import com.running.tracker.data.ActivityStore
 import com.running.tracker.log.AppLog
 import com.running.tracker.model.ActivityType
 import com.running.tracker.settings.Settings
+import com.running.tracker.tracking.StepCounter
 import com.running.tracker.tracking.TrackingService
 import com.running.tracker.tracking.TrackingSession
 import com.running.tracker.tracking.TrackingSession.Status
@@ -86,10 +87,14 @@ fun RecordScreen(store: ActivityStore, onSaved: (String) -> Unit) {
     val enableLocationThenBegin = rememberLocationEnabler(onEnabled = { begin() })
     val enableLocation = rememberLocationEnabler(onEnabled = {})
 
+    val wantSteps = settings.useStepCounter && selectedType != ActivityType.RIDE &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && StepCounter.isAvailable(context)
+    var askedSteps by remember { mutableStateOf(false) }
     val permissions = buildList {
         add(Manifest.permission.ACCESS_FINE_LOCATION)
         add(Manifest.permission.ACCESS_COARSE_LOCATION)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
+        if (wantSteps) add(Manifest.permission.ACTIVITY_RECOGNITION)
     }.toTypedArray()
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -104,7 +109,13 @@ fun RecordScreen(store: ActivityStore, onSaved: (String) -> Unit) {
     }
 
     fun onStartClicked() {
-        if (hasPreciseLocation(context)) enableLocationThenBegin() else permissionLauncher.launch(permissions)
+        val needSteps = wantSteps && !askedSteps && !StepCounter.hasPermission(context)
+        if (hasPreciseLocation(context) && !needSteps) {
+            enableLocationThenBegin()
+        } else {
+            askedSteps = true
+            permissionLauncher.launch(permissions)
+        }
     }
 
     fun finish(save: Boolean) {
@@ -282,7 +293,12 @@ private fun LiveStats(state: TrackingSession.State, now: Long) {
             StatTile(if (usesPace) "Pace" else "Speed", Fmt.rateFromSpeed(state.type, state.currentSpeedMps), Modifier.weight(1f))
             StatTile(if (usesPace) "Avg pace" else "Avg speed", Fmt.rate(state.type, state.distanceM, elapsed), Modifier.weight(1f))
         }
-        StatTile("Elevation gain", Fmt.elevation(state.elevationGainM))
+        Row {
+            StatTile("Elevation gain", Fmt.elevation(state.elevationGainM), Modifier.weight(1f))
+            if (state.stepsActive) {
+                StatTile("Cadence", Measure(state.cadenceSpm?.let { "%.0f".format(it) } ?: "–", "spm"), Modifier.weight(1f))
+            }
+        }
         GpsDiagnostics(state, now)
         Spacer(Modifier.height(4.dp))
     }
@@ -300,6 +316,7 @@ private fun GpsDiagnostics(state: TrackingSession.State, now: Long) {
             }
             if (expanded) {
                 val sinceFix = if (g.lastFixAt > 0) "${(now - g.lastFixAt) / 1000} s ago" else "none yet"
+                DiagRow("Distance from", state.source.label)
                 DiagRow("Last fix", sinceFix)
                 DiagRow("Accuracy", state.lastAccuracy?.let { "${it.toInt()} m" } ?: "–")
                 DiagRow("Fixes received", g.received.toString())
@@ -308,6 +325,13 @@ private fun GpsDiagnostics(state: TrackingSession.State, now: Long) {
                 DiagRow("Rejected: low accuracy", g.rejectedAccuracy.toString())
                 DiagRow("Rejected: outliers", g.outliers.toString())
                 DiagRow("Longest gap", "${g.longestGapMs / 1000} s")
+                if (state.stepsActive) {
+                    DiagRow("Steps", state.steps.toString())
+                    DiagRow("Stride length (learned)", Fmt.stride(state.strideM).toString())
+                    DiagRow("Distance from steps", Fmt.distance(state.stepDistanceM).toString())
+                } else {
+                    DiagRow("Step counter", "Off")
+                }
             }
         }
     }

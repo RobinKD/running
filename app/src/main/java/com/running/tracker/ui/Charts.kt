@@ -1,6 +1,15 @@
 package com.running.tracker.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -65,22 +74,28 @@ fun LineChart(
     yMaxOverride: Double? = null,
     minYRange: Double = 0.0,
     fill: Boolean = true,
+    /** Optional second line (same X values), drawn in another colour. */
+    ys2: List<Double>? = null,
+    /** Legend names for the lines, shown under the chart when there are two. */
+    legend: List<String> = emptyList(),
 ) {
     if (xs.size < 2 || xs.size != ys.size) return
+    val second = ys2?.takeIf { it.size == xs.size }
     val measurer = rememberTextMeasurer()
     val lineColor = MaterialTheme.colorScheme.primary
     val fillColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
     val gridColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
     val axisColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
     val labelStyle = TextStyle(fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val secondColor = MaterialTheme.colorScheme.tertiary
 
     Column(modifier) {
         Canvas(Modifier.fillMaxWidth().height(height)) {
             // ---- Ranges and ticks ----
             val xMin = xs.first()
             val xMax = max(xs.last(), xMin + 1e-9)
-            var yMin = yMinOverride ?: ys.min()
-            var yMax = yMaxOverride ?: ys.max()
+            var yMin = yMinOverride ?: minOf(ys.min(), second?.min() ?: Double.MAX_VALUE)
+            var yMax = yMaxOverride ?: maxOf(ys.max(), second?.max() ?: -Double.MAX_VALUE)
             if (yMax - yMin < minYRange) {
                 val mid = (yMax + yMin) / 2
                 yMin = mid - minYRange / 2
@@ -149,6 +164,15 @@ fun LineChart(
                 drawPath(area, fillColor)
             }
             drawPath(line, lineColor, style = Stroke(width = 2.dp.toPx()))
+            if (second != null) {
+                val line2 = Path()
+                xs.indices.forEach { i ->
+                    val x = px(xs[i])
+                    val y = py(second[i].coerceIn(yMin, yMax))
+                    if (i == 0) line2.moveTo(x, y) else line2.lineTo(x, y)
+                }
+                drawPath(line2, secondColor, style = Stroke(width = 2.dp.toPx()))
+            }
 
             // ---- Units ----
             val yu = measurer.measure(yUnit, labelStyle)
@@ -156,5 +180,81 @@ fun LineChart(
             val xu = measurer.measure(xUnit, labelStyle)
             drawText(xu, topLeft = Offset(size.width - xu.size.width - rightPad, topPad + h - xu.size.height - 2.dp.toPx()))
         }
+        if (legend.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(top = 4.dp)) {
+                legend.forEachIndexed { i, name ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(10.dp).background(if (i == 0) lineColor else secondColor, CircleShape))
+                        Text(" $name", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Vertical bar chart with a labelled Y axis and light grid. [labels] go under the bars;
+ * with many bars only every [labelEvery]-th label is shown. The last bar is highlighted.
+ */
+@Composable
+fun BarChart(
+    labels: List<String>,
+    values: List<Double>,
+    yLabel: (Double) -> String,
+    yUnit: String,
+    modifier: Modifier = Modifier,
+    height: Dp = 180.dp,
+    labelEvery: Int = 1,
+) {
+    if (values.isEmpty() || labels.size != values.size) return
+    val measurer = rememberTextMeasurer()
+    val barColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+    val lastColor = MaterialTheme.colorScheme.primary
+    val gridColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+    val axisColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+    val labelStyle = TextStyle(fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+    Canvas(modifier.fillMaxWidth().height(height)) {
+        val maxV = values.max().coerceAtLeast(1e-9)
+        val step = niceStep(maxV, 4)
+        val yMax = ceil(maxV / step) * step
+        val ticks = generateSequence(0.0) { it + step }.takeWhile { it <= yMax + step * 1e-6 }.toList()
+        val tickTexts = ticks.map { measurer.measure(yLabel(it), labelStyle) }
+        val leftPad = (tickTexts.maxOfOrNull { it.size.width } ?: 0) + 6.dp.toPx()
+        val labelH = measurer.measure("0", labelStyle).size.height
+        val topPad = labelH + 4.dp.toPx()
+        val bottomPad = labelH + 6.dp.toPx()
+        val w = size.width - leftPad - 4.dp.toPx()
+        val h = size.height - topPad - bottomPad
+        if (w <= 0 || h <= 0) return@Canvas
+        fun py(v: Double) = (topPad + (1 - v / yMax) * h).toFloat()
+
+        ticks.forEachIndexed { i, v ->
+            val y = py(v)
+            drawLine(gridColor, Offset(leftPad, y), Offset(leftPad + w, y), strokeWidth = 1f)
+            val t = tickTexts[i]
+            drawText(t, topLeft = Offset(leftPad - t.size.width - 4.dp.toPx(), y - t.size.height / 2f))
+        }
+        val slot = w / values.size
+        val barW = slot * 0.7f
+        values.forEachIndexed { i, v ->
+            val x = leftPad + slot * i + (slot - barW) / 2
+            val top = py(v)
+            drawRect(
+                if (i == values.lastIndex) lastColor else barColor,
+                topLeft = Offset(x, top),
+                size = androidx.compose.ui.geometry.Size(barW, topPad + h - top),
+            )
+            if (i % labelEvery == 0 || i == values.lastIndex) {
+                val t = measurer.measure(labels[i], labelStyle)
+                val left = (x + barW / 2 - t.size.width / 2f).coerceAtLeast(0f)
+                if (left + t.size.width <= size.width) drawText(t, topLeft = Offset(left, topPad + h + 4.dp.toPx()))
+            }
+        }
+        drawLine(axisColor, Offset(leftPad, topPad), Offset(leftPad, topPad + h), strokeWidth = 1.5f)
+        drawLine(axisColor, Offset(leftPad, topPad + h), Offset(leftPad + w, topPad + h), strokeWidth = 1.5f)
+        val u = measurer.measure(yUnit, labelStyle)
+        drawText(u, topLeft = Offset(0f, 0f))
     }
 }

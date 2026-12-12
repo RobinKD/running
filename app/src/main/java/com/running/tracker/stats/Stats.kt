@@ -36,6 +36,8 @@ class ElevationGain(
 
     var gainM: Double = 0.0
         private set
+    var lossM: Double = 0.0
+        private set
 
     fun add(altitude: Double) {
         val s = smoothed?.let { it + alpha * (altitude - it) } ?: altitude
@@ -49,13 +51,21 @@ class ElevationGain(
             gainM += s - ref
             reference = s
         } else if (ref - s >= thresholdM) {
+            lossM += ref - s
             reference = s
         }
     }
 }
 
-/** Cumulative distance and moving time at each track point. */
-data class ProfilePoint(val distM: Double, val movingMs: Long, val alt: Double?)
+/** Cumulative distance, moving time and steps at each track point. */
+data class ProfilePoint(
+    val distM: Double,
+    val movingMs: Long,
+    val alt: Double?,
+    val steps: Int? = null,
+    /** Wall-clock time in ms (for time-based charts). */
+    val time: Long = 0L,
+)
 
 data class Split(val index: Int, val distanceM: Double, val movingMs: Long, val elevDeltaM: Double?)
 
@@ -63,22 +73,29 @@ object Stats {
     /** Below this speed between two fixes, the time is treated as stopped. */
     const val MOVING_SPEED_MPS = 0.5
 
+    /**
+     * Cumulative distance and moving time along the track. Uses the distance measured live
+     * (GPS + step counter) when every point has it, otherwise the GPS positions.
+     */
     fun profile(points: List<TrackPoint>): List<ProfilePoint> {
         val out = ArrayList<ProfilePoint>(points.size)
+        val stored = points.isNotEmpty() && points.all { it.dist != null }
         var dist = 0.0
         var moving = 0L
         for (i in points.indices) {
             val p = points[i]
             if (i > 0) {
                 val q = points[i - 1]
-                if (q.segment == p.segment) {
-                    val step = Geo.distanceM(q, p)
-                    val dt = p.time - q.time
-                    dist += step
-                    if (dt > 0 && step / (dt / 1000.0) >= MOVING_SPEED_MPS) moving += dt
+                val step = when {
+                    stored -> (p.dist!! - q.dist!!).coerceAtLeast(0.0)
+                    q.segment == p.segment -> Geo.distanceM(q, p)
+                    else -> 0.0
                 }
+                val dt = p.time - q.time
+                dist += step
+                if (dt > 0 && step / (dt / 1000.0) >= MOVING_SPEED_MPS) moving += dt
             }
-            out += ProfilePoint(dist, moving, p.alt)
+            out += ProfilePoint(if (stored) p.dist!! else dist, moving, p.alt, p.steps, p.time)
         }
         return out
     }

@@ -55,6 +55,7 @@ class TrackingService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var updating = false
     private var voice: VoiceCoach? = null
+    private var steps: StepCounter? = null
 
     // All four callbacks are overridden: on Android 10 and lower they are abstract.
     private val listener = object : LocationListener {
@@ -89,6 +90,7 @@ class TrackingService : Service() {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification("Starting GPS…"), type)
             AppLog.i(TAG, "Foreground service started")
             startLocationUpdates()
+            startStepCounter()
             if (voice == null) voice = VoiceCoach(this)
             startNotificationUpdates()
         }
@@ -117,6 +119,24 @@ class TrackingService : Service() {
         }
     }
 
+    private fun startStepCounter() {
+        if (steps != null) return
+        val wanted = Settings.current.useStepCounter && TrackingSession.state.value.type != com.running.tracker.model.ActivityType.RIDE
+        if (!wanted) {
+            TrackingSession.setStepsActive(false)
+            return
+        }
+        if (!StepCounter.hasPermission(this)) {
+            AppLog.i("Steps", "No physical activity permission; using GPS only")
+            TrackingSession.setStepsActive(false)
+            return
+        }
+        val counter = StepCounter(this)
+        val ok = counter.start()
+        TrackingSession.setStepsActive(ok)
+        if (ok) steps = counter
+    }
+
     @SuppressLint("MissingPermission")
     private fun startNotificationUpdates() {
         val manager = getSystemService(NotificationManager::class.java)
@@ -126,6 +146,7 @@ class TrackingService : Service() {
                 val s = TrackingSession.state.value
                 if (s.status != TrackingSession.Status.IDLE) {
                     ticks++
+                    steps?.flush() // get steps held back while the screen is off
                     voice?.onTick(s)
                     if (ticks % 5 == 0) {
                         val paused = when {
@@ -178,6 +199,8 @@ class TrackingService : Service() {
         AppLog.i(TAG, "Foreground service stopped")
         if (updating) locationManager.removeUpdates(listener)
         updating = false
+        steps?.stop()
+        steps = null
         voice?.shutdown()
         voice = null
         scope.cancel()

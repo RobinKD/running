@@ -34,6 +34,9 @@ enum class VoiceInterval(val label: String, val distanceUnits: Double = 0.0, val
     MIN10("Every 10 minutes", minutes = 10),
 }
 
+const val DEFAULT_STRIDE_RUN = 1.0
+const val DEFAULT_STRIDE_WALK = 0.72
+
 data class AppSettings(
     // Units & display
     val units: Units = Units.METRIC,
@@ -48,11 +51,17 @@ data class AppSettings(
     val maxAccuracyM: Int = 25,
     val autoPause: Boolean = false,
     val keepScreenOn: Boolean = false,
+    val useStepCounter: Boolean = true,
+    /** Learned stride lengths (m per step), updated after each run/walk with good GPS. */
+    val strideRunM: Double = DEFAULT_STRIDE_RUN,
+    val strideWalkM: Double = DEFAULT_STRIDE_WALK,
     // Voice
     val voice: VoiceInterval = VoiceInterval.OFF,
     // App
     val autoUpdateCheck: Boolean = true,
 ) {
+    fun strideFor(type: ActivityType): Double = if (type == ActivityType.WALK) strideWalkM else strideRunM
+
     fun displayFor(type: ActivityType): SpeedDisplay = when (type) {
         ActivityType.RUN -> runDisplay
         ActivityType.WALK -> walkDisplay
@@ -94,6 +103,9 @@ object Settings {
             maxAccuracyM = prefs.getInt("maxAccuracyM", d.maxAccuracyM),
             autoPause = prefs.getBoolean("autoPause", d.autoPause),
             keepScreenOn = prefs.getBoolean("keepScreenOn", d.keepScreenOn),
+            useStepCounter = prefs.getBoolean("useStepCounter", d.useStepCounter),
+            strideRunM = prefs.getFloat("strideRunM", d.strideRunM.toFloat()).toDouble(),
+            strideWalkM = prefs.getFloat("strideWalkM", d.strideWalkM.toFloat()).toDouble(),
             voice = enumOr(prefs.getString("voice", null), d.voice),
             autoUpdateCheck = prefs.getBoolean("autoUpdateCheck", d.autoUpdateCheck),
         )
@@ -112,6 +124,9 @@ object Settings {
             .putInt("maxAccuracyM", s.maxAccuracyM)
             .putBoolean("autoPause", s.autoPause)
             .putBoolean("keepScreenOn", s.keepScreenOn)
+            .putBoolean("useStepCounter", s.useStepCounter)
+            .putFloat("strideRunM", s.strideRunM.toFloat())
+            .putFloat("strideWalkM", s.strideWalkM.toFloat())
             .putString("voice", s.voice.name)
             .putBoolean("autoUpdateCheck", s.autoUpdateCheck)
             .apply()

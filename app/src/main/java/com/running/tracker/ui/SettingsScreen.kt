@@ -31,6 +31,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.running.tracker.BuildConfig
 import com.running.tracker.model.ActivityType
+import com.running.tracker.settings.DEFAULT_STRIDE_RUN
+import com.running.tracker.settings.DEFAULT_STRIDE_WALK
 import com.running.tracker.settings.Settings
 import com.running.tracker.settings.SpeedDisplay
 import com.running.tracker.settings.ThemeMode
@@ -59,9 +61,9 @@ fun SettingsScreen(onOpenLog: () -> Unit) {
 
         Section("Units & display")
         ChoiceRow("Units", s.units, Units.entries, { it.label }) { v -> Settings.update { it.copy(units = v) } }
-        ChoiceRow("Runs show", s.runDisplay, SpeedDisplay.entries, { it.label }) { v -> Settings.update { it.copy(runDisplay = v) } }
-        ChoiceRow("Walks show", s.walkDisplay, SpeedDisplay.entries, { it.label }) { v -> Settings.update { it.copy(walkDisplay = v) } }
-        ChoiceRow("Rides show", s.rideDisplay, SpeedDisplay.entries, { it.label }) { v -> Settings.update { it.copy(rideDisplay = v) } }
+        ChoiceRow("Runs show", s.runDisplay, SpeedDisplay.entries, { rateLabel(it, s.units) }) { v -> Settings.update { it.copy(runDisplay = v) } }
+        ChoiceRow("Walks show", s.walkDisplay, SpeedDisplay.entries, { rateLabel(it, s.units) }) { v -> Settings.update { it.copy(walkDisplay = v) } }
+        ChoiceRow("Rides show", s.rideDisplay, SpeedDisplay.entries, { rateLabel(it, s.units) }) { v -> Settings.update { it.copy(rideDisplay = v) } }
         ChoiceRow("Theme", s.theme, ThemeMode.entries, { it.label }) { v -> Settings.update { it.copy(theme = v) } }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             SwitchRow("Wallpaper colours", "Use colours from your wallpaper (Android 12+)", s.dynamicColor) { v ->
@@ -86,6 +88,19 @@ fun SettingsScreen(onOpenLog: () -> Unit) {
         }
         SwitchRow("Keep screen on", "While recording", s.keepScreenOn) { v ->
             Settings.update { it.copy(keepScreenOn = v) }
+        }
+        SwitchRow(
+            "Use step counter",
+            "Runs and walks: cadence, stride, no distance while standing still, distance when GPS is weak",
+            s.useStepCounter,
+        ) { v -> Settings.update { it.copy(useStepCounter = v) } }
+        if (s.useStepCounter) {
+            ActionRow(
+                "Learned stride length",
+                "Run ${Fmt.stride(s.strideRunM)} · Walk ${Fmt.stride(s.strideWalkM)}. Tap to reset.",
+            ) {
+                Settings.update { it.copy(strideRunM = DEFAULT_STRIDE_RUN, strideWalkM = DEFAULT_STRIDE_WALK) }
+            }
         }
         ActionRow("Battery optimisation", "If recording stops with the screen off, set Running to \"Unrestricted\"") {
             context.startActivity(
@@ -184,4 +199,10 @@ private fun <T> ChoiceRow(
             confirmButton = { TextButton(onClick = { open = false }) { Text("Cancel") } },
         )
     }
+}
+
+/** "Pace (min/km)" or "Speed (mph)": labels in the units currently selected. */
+private fun rateLabel(d: SpeedDisplay, units: Units): String = when (d) {
+    SpeedDisplay.PACE -> if (units == Units.IMPERIAL) "Pace (min/mi)" else "Pace (min/km)"
+    SpeedDisplay.SPEED -> if (units == Units.IMPERIAL) "Speed (mph)" else "Speed (km/h)"
 }

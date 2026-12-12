@@ -57,6 +57,10 @@ object Fmt {
     fun elevationValue(meters: Double): Double = if (imperial) meters * FEET_PER_METER else meters
     val elevationUnit: String get() = if (imperial) "ft" else "m"
 
+    /** Stride length: metres, or feet and inches style decimal feet in imperial. */
+    fun stride(meters: Double): Measure =
+        if (imperial) Measure(decimals(meters * FEET_PER_METER, 2), "ft") else Measure(decimals(meters, 2), "m")
+
     // ---- Time ----
 
     fun duration(ms: Long): Measure {
@@ -91,7 +95,7 @@ object Fmt {
         if (mps == null || mps < 0.3) null else bigUnitM / mps
 
     fun pace(secPerUnit: Double?): Measure {
-        val unit = "/$bigUnit"
+        val unit = "min/$bigUnit"
         if (secPerUnit == null || !secPerUnit.isFinite() || secPerUnit <= 0 || secPerUnit >= 3600) {
             return Measure("--:--", unit)
         }

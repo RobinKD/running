@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -49,6 +50,7 @@ import kotlinx.coroutines.withContext
 private sealed interface Screen {
     data object Record : Screen
     data object History : Screen
+    data object Progress : Screen
     data object Settings : Screen
     data object Log : Screen
     data class Detail(val id: String) : Screen
@@ -118,6 +120,12 @@ fun RunningApp(store: ActivityStore) {
                         label = { Text("Activities") },
                     )
                     NavigationBarItem(
+                        selected = screen == Screen.Progress,
+                        onClick = { screen = Screen.Progress },
+                        icon = { Icon(Icons.Filled.Star, contentDescription = null) },
+                        label = { Text("Progress") },
+                    )
+                    NavigationBarItem(
                         selected = screen == Screen.Settings,
                         onClick = { screen = Screen.Settings },
                         icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
@@ -131,6 +139,7 @@ fun RunningApp(store: ActivityStore) {
             when (val s = screen) {
                 Screen.Record -> RecordScreen(store, onSaved = { id -> screen = Screen.Detail(id) })
                 Screen.History -> HistoryScreen(store, onOpen = { id -> screen = Screen.Detail(id) })
+                Screen.Progress -> ProgressScreen(store)
                 Screen.Settings -> SettingsScreen(onOpenLog = { screen = Screen.Log })
                 Screen.Log -> {
                     BackHandler { screen = Screen.Settings }

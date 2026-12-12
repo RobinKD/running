@@ -136,7 +136,11 @@ class GpsFilter(
         north.updatePosition(y, r)
 
         val doppler: Double? = if (loc.hasSpeed()) loc.speed.toDouble() else null
-        val stoppedByDoppler = doppler != null && doppler < STOP_SPEED_MPS
+        // With a weak signal the Doppler speed itself gets noisy: only call it movement when
+        // it clearly exceeds its own reported uncertainty.
+        val speedUncertainty = if (loc.hasSpeedAccuracy()) loc.speedAccuracyMetersPerSecond.toDouble() else 0.0
+        val stopThreshold = maxOf(STOP_SPEED_MPS, 1.5 * speedUncertainty)
+        val stoppedByDoppler = doppler != null && doppler < stopThreshold
         if (doppler != null) {
             if (stoppedByDoppler) {
                 east.updateVelocity(0.0, STOPPED_VELOCITY_VAR)

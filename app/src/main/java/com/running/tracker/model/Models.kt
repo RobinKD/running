@@ -8,6 +8,10 @@ data class TrackPoint(
     val time: Long,
     val accuracy: Float,
     val segment: Int,
+    /** Distance from the start in metres, as measured live (GPS + steps). Null for imported tracks. */
+    val dist: Double? = null,
+    /** Steps since the start (phone step counter). Null when not available. */
+    val steps: Int? = null,
 )
 
 enum class ActivityType(val label: String) {
@@ -26,4 +30,13 @@ data class ActivitySummary(
     val elevationGainM: Double,
     /** Effort distance in metres -> fastest moving time in ms. */
     val bestEfforts: Map<Int, Long>,
+    /** Total steps from the phone's step counter, if recorded. */
+    val steps: Int? = null,
+    /**
+     * Intensity-weighted, grade-adjusted average speed (m/s), used for training load.
+     * Null for activities saved by older versions until it is computed.
+     */
+    val normSpeedMps: Double? = null,
+    val elevationLossM: Double? = null,
+    val maxSpeedMps: Double? = null,
 )

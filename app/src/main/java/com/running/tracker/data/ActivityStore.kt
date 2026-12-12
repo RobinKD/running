@@ -4,6 +4,7 @@ import android.content.Context
 import com.running.tracker.model.ActivitySummary
 import com.running.tracker.model.ActivityType
 import com.running.tracker.model.TrackPoint
+import com.running.tracker.stats.Analysis
 import com.running.tracker.stats.ElevationGain
 import com.running.tracker.stats.Stats
 import com.running.tracker.tracking.TrackingSession
@@ -40,21 +41,7 @@ class ActivityStore(context: Context) {
     val changes: StateFlow<Int> = _changes.asStateFlow()
 
     fun save(f: TrackingSession.Finished): ActivitySummary {
-        val profile = Stats.profile(f.points)
-        val gain = ElevationGain().also { g -> f.points.forEach { p -> p.alt?.let { g.add(it) } } }.gainM
-        val efforts = Stats.effortDistances(f.type)
-            .mapNotNull { d -> Stats.bestEffortMs(profile, d.toDouble())?.let { d to it } }
-            .toMap()
-        val summary = ActivitySummary(
-            id = f.startTime.toString(),
-            type = f.type,
-            startTime = f.startTime,
-            endTime = f.endTime,
-            movingTimeMs = profile.lastOrNull()?.movingMs ?: 0L,
-            distanceM = profile.lastOrNull()?.distM ?: 0.0,
-            elevationGainM = gain,
-            bestEfforts = efforts,
-        )
+        val summary = analyze(f.startTime.toString(), f.type, f.startTime, f.endTime, f.points)
         writeAtomic(pointsFile(summary.id), pointsToJson(f.points))
         writeAtomic(summaryFile(summary.id), summaryToJson(summary).toString())
         _changes.value++
@@ -62,6 +49,55 @@ class ActivityStore(context: Context) {
     }
 
     fun exists(id: String): Boolean = summaryFile(id).exists()
+
+    /** Computes every stored statistic of an activity from its track. */
+    private fun analyze(
+        id: String,
+        type: ActivityType,
+        startTime: Long,
+        endTime: Long,
+        points: List<TrackPoint>,
+    ): ActivitySummary {
+        val profile = Stats.profile(points)
+        val elevation = ElevationGain().also { g -> points.forEach { p -> p.alt?.let { g.add(it) } } }
+        val efforts = Stats.effortDistances(type)
+            .mapNotNull { d -> Stats.bestEffortMs(profile, d.toDouble())?.let { d to it } }
+            .toMap()
+        val steps = points.lastOrNull { it.steps != null }?.steps
+        return ActivitySummary(
+            id = id,
+            type = type,
+            startTime = startTime,
+            endTime = endTime,
+            movingTimeMs = profile.lastOrNull()?.movingMs ?: 0L,
+            distanceM = profile.lastOrNull()?.distM ?: 0.0,
+            elevationGainM = elevation.gainM,
+            bestEfforts = efforts,
+            steps = steps?.takeIf { it > 0 },
+            normSpeedMps = Analysis.normalizedSpeed(profile, gradeAdjusted = type != ActivityType.RIDE) ?: 0.0,
+            elevationLossM = elevation.lossM,
+            maxSpeedMps = Analysis.maxSpeed(profile),
+        )
+    }
+
+    /**
+     * Fills in statistics added in newer versions (training load, elevation loss, max speed)
+     * for activities saved before them. Returns how many were updated.
+     */
+    fun backfill(): Int {
+        var n = 0
+        for (s in list()) {
+            if (s.normSpeedMps != null) continue
+            runCatching {
+                val updated = analyze(s.id, s.type, s.startTime, s.endTime, points(s.id))
+                    .copy(movingTimeMs = s.movingTimeMs, distanceM = s.distanceM)
+                writeAtomic(summaryFile(s.id), summaryToJson(updated).toString())
+                n++
+            }
+        }
+        if (n > 0) _changes.value++
+        return n
+    }
 
     /** Saves an imported track. Returns null if an activity with the same start time already exists. */
     fun importTrack(track: ParsedTrack): ActivitySummary? {
@@ -152,6 +188,12 @@ class ActivityStore(context: Context) {
             .put("distanceM", s.distanceM)
             .put("elevationGainM", s.elevationGainM)
             .put("bestEfforts", efforts)
+            .apply {
+                s.steps?.let { put("steps", it) }
+                s.normSpeedMps?.let { put("normSpeedMps", it) }
+                s.elevationLossM?.let { put("elevationLossM", it) }
+                s.maxSpeedMps?.let { put("maxSpeedMps", it) }
+            }
     }
 
     private fun summaryFromJson(o: JSONObject): ActivitySummary {
@@ -167,10 +209,14 @@ class ActivityStore(context: Context) {
             distanceM = o.getDouble("distanceM"),
             elevationGainM = o.getDouble("elevationGainM"),
             bestEfforts = efforts,
+            steps = if (o.has("steps")) o.getInt("steps") else null,
+            normSpeedMps = if (o.has("normSpeedMps")) o.getDouble("normSpeedMps") else null,
+            elevationLossM = if (o.has("elevationLossM")) o.getDouble("elevationLossM") else null,
+            maxSpeedMps = if (o.has("maxSpeedMps")) o.getDouble("maxSpeedMps") else null,
         )
     }
 
-    // Compact format: [[lat, lon, alt|null, time, accuracy, segment], ...]
+    // Compact format: [[lat, lon, alt|null, time, accuracy, segment, dist|null, steps|null], ...]
     private fun pointsToJson(points: List<TrackPoint>): String {
         val sb = StringBuilder(points.size * 72 + 2)
         sb.append('[')
@@ -179,7 +225,9 @@ class ActivityStore(context: Context) {
             sb.append('[').append(p.lat).append(',').append(p.lon).append(',')
                 .append(p.alt?.takeIf { it.isFinite() }?.toString() ?: "null").append(',')
                 .append(p.time).append(',').append(p.accuracy).append(',')
-                .append(p.segment).append(']')
+                .append(p.segment).append(',')
+                .append(p.dist?.takeIf { it.isFinite() }?.let { String.format(java.util.Locale.US, "%.2f", it) } ?: "null").append(',')
+                .append(p.steps?.toString() ?: "null").append(']')
         }
         sb.append(']')
         return sb.toString()
@@ -196,6 +244,8 @@ class ActivityStore(context: Context) {
                 time = a.getLong(3),
                 accuracy = a.getDouble(4).toFloat(),
                 segment = a.getInt(5),
+                dist = if (a.length() > 6 && !a.isNull(6)) a.getDouble(6) else null,
+                steps = if (a.length() > 7 && !a.isNull(7)) a.getInt(7) else null,
             )
         }
     }

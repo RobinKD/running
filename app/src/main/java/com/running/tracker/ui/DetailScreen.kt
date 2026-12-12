@@ -59,6 +59,8 @@ import com.running.tracker.settings.Settings
 import com.running.tracker.settings.Units
 import com.running.tracker.stats.ProfilePoint
 import com.running.tracker.stats.Split
+import com.running.tracker.stats.Analysis
+import com.running.tracker.stats.Fitness
 import com.running.tracker.stats.Stats
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -79,8 +81,11 @@ fun DetailScreen(store: ActivityStore, id: String, onBack: () -> Unit) {
     var confirmDelete by remember { mutableStateOf(false) }
     var chooseFormat by remember { mutableStateOf(false) }
 
+    var load by remember(id) { mutableStateOf<Fitness.Load?>(null) }
     LaunchedEffect(id) {
         loaded = withContext(Dispatchers.IO) { Loaded(store.summary(id), store.points(id)) }
+        // Training load needs your other activities (fitness at the time).
+        load = withContext(Dispatchers.IO) { Fitness.loads(store.list()).firstOrNull { it.activity.id == id } }
     }
 
     val data = loaded
@@ -142,44 +147,13 @@ fun DetailScreen(store: ActivityStore, id: String, onBack: () -> Unit) {
             )
         }
 
+        ExtraStats(summary, profile, load)
+
         SectionTitle("Route")
         RouteView(points, Modifier.fillMaxWidth().height(240.dp))
 
-        val rate = remember(profile, units, usesPace) { rateSeries(profile, usesPace) }
-        if (rate != null) {
-            SectionTitle(if (usesPace) "Pace" else "Speed")
-            if (usesPace) {
-                LineChart(
-                    xs = rate.xs, ys = rate.ys,
-                    xLabel = { axisNumber(it) }, yLabel = { Fmt.clock((it * 1000).toLong()) },
-                    xUnit = Fmt.bigUnit, yUnit = "/${Fmt.bigUnit}",
-                    yStep = { timeStep(it) }, invertY = true,
-                    yMinOverride = rate.low, yMaxOverride = rate.high, minYRange = 30.0,
-                    fill = false,
-                )
-            } else {
-                LineChart(
-                    xs = rate.xs, ys = rate.ys,
-                    xLabel = { axisNumber(it) }, yLabel = { axisNumber(it) },
-                    xUnit = Fmt.bigUnit, yUnit = Fmt.speedUnit,
-                    yMinOverride = 0.0, yMaxOverride = rate.high, minYRange = 5.0,
-                )
-            }
-        }
-
-        val elevation = remember(profile, units) { elevationSeries(profile) }
-        SectionTitle("Elevation")
-        if (elevation == null) {
-            Text("No elevation data", style = MaterialTheme.typography.bodyMedium)
-        } else {
-            LineChart(
-                xs = elevation.xs, ys = elevation.ys,
-                xLabel = { axisNumber(it) }, yLabel = { axisNumber(it) },
-                xUnit = Fmt.bigUnit, yUnit = Fmt.elevationUnit,
-                minYRange = if (units == Units.IMPERIAL) 30.0 else 10.0,
-                height = 150.dp,
-            )
-        }
+        SectionTitle("Charts")
+        ActivityCharts(profile, summary.type)
 
         if (splits.isNotEmpty()) {
             SectionTitle("Splits")
@@ -254,56 +228,6 @@ private fun axisNumber(v: Double): String = when {
     v == 0.0 -> "0"
     kotlin.math.abs(v) >= 10 -> v.roundToInt().toString()
     else -> String.format(Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
-}
-
-private class Series(val xs: List<Double>, val ys: List<Double>, val low: Double, val high: Double)
-
-private const val MAX_CHART_POINTS = 300
-
-private fun <T> downsample(list: List<T>): List<T> {
-    if (list.size <= MAX_CHART_POINTS) return list
-    val step = list.size.toDouble() / MAX_CHART_POINTS
-    return List(MAX_CHART_POINTS) { list[(it * step).toInt()] } + list.last()
-}
-
-/** Pace (s per km/mi) or speed (km/h or mph) over distance, averaged over ~100 m windows. */
-private fun rateSeries(profile: List<ProfilePoint>, pace: Boolean): Series? {
-    if (profile.size < 3) return null
-    val window = 100.0
-    val pts = ArrayList<Pair<Double, Double>>()
-    var j = 0
-    for (i in profile.indices) {
-        while (j + 1 < i && profile[i].distM - profile[j + 1].distM >= window) j++
-        val dd = profile[i].distM - profile[j].distM
-        val dt = (profile[i].movingMs - profile[j].movingMs) / 1000.0
-        if (dd >= window && dt > 0) {
-            val mps = dd / dt
-            pts += Fmt.inBigUnit(profile[i].distM) to (if (pace) Fmt.bigUnitM / mps else Fmt.speedValue(mps))
-        }
-    }
-    if (pts.size < 2) return null
-    val sampled = downsample(pts)
-    // Ignore the most extreme 5% so one bad GPS stretch doesn't squash the chart.
-    val sorted = sampled.map { it.second }.sorted()
-    val low = sorted[(sorted.size * 0.05).toInt()]
-    val high = sorted[((sorted.size - 1) * 0.95).toInt()]
-    return Series(sampled.map { it.first }, sampled.map { it.second }, low, max(high, low + 1))
-}
-
-/** Smoothed altitude over distance. */
-private fun elevationSeries(profile: List<ProfilePoint>): Series? {
-    var smoothed: Double? = null
-    val pts = profile.mapNotNull { p ->
-        p.alt?.let { a ->
-            val v = smoothed?.let { it + 0.2 * (a - it) } ?: a
-            smoothed = v
-            Fmt.inBigUnit(p.distM) to Fmt.elevationValue(v)
-        }
-    }
-    if (pts.size < 2 || pts.last().first <= pts.first().first) return null
-    val sampled = downsample(pts)
-    val ys = sampled.map { it.second }
-    return Series(sampled.map { it.first }, ys, ys.min(), ys.max())
 }
 
 /** Draws the GPS track scaled to fit, with start/end markers and a scale bar. */
@@ -423,3 +347,34 @@ private fun SplitsTable(splits: List<Split>, usesPace: Boolean) {
         }
     }
 }
+
+/** Secondary stats: steps, cadence, stride, grade-adjusted pace, descent, max speed, training load. */
+@Composable
+private fun ExtraStats(summary: ActivitySummary, profile: List<ProfilePoint>, load: Fitness.Load?) {
+    val tiles = buildList<Pair<String, Measure>> {
+        summary.steps?.let { steps ->
+            add("Steps" to Measure(steps.toString(), ""))
+            Analysis.averageCadence(steps, summary.movingTimeMs)?.let { add("Avg cadence" to Measure(it.roundToInt().toString(), "spm")) }
+            Analysis.averageStride(steps, summary.distanceM)?.let { add("Avg stride" to Fmt.stride(it)) }
+        }
+        if (summary.type != com.running.tracker.model.ActivityType.RIDE && profile.any { it.alt != null }) {
+            val gap = Analysis.rollingSpeed(profile, 30.0, gradeAdjusted = true).filterNotNull()
+            if (gap.isNotEmpty()) add("Grade-adjusted pace" to Fmt.pace(Fmt.paceSecFromSpeed(gap.average())))
+        }
+        summary.elevationLossM?.let { add("Elevation loss" to Fmt.elevation(it)) }
+        summary.maxSpeedMps?.let {
+            add((if (Fmt.usesPace(summary.type)) "Best pace (10 s)" else "Max speed (10 s)") to Fmt.rateFromSpeed(summary.type, it))
+        }
+        load?.let {
+            add("Training load" to Measure(it.load.roundToInt().toString(), Fitness.intensityLabel(it.load).lowercase()))
+            add("Intensity" to Measure("${(it.intensity * 100).roundToInt()}", "% of threshold"))
+        }
+    }
+    tiles.chunked(2).forEach { row ->
+        Row {
+            row.forEach { (label, m) -> StatTile(label, m, Modifier.weight(1f), compact = true) }
+            if (row.size == 1) Box(Modifier.weight(1f))
+        }
+    }
+}
+
