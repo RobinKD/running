@@ -4,6 +4,7 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,7 +75,7 @@ import kotlin.math.roundToInt
 private class Loaded(val summary: ActivitySummary?, val points: List<TrackPoint>)
 
 @Composable
-fun DetailScreen(store: ActivityStore, id: String, onBack: () -> Unit) {
+fun DetailScreen(store: ActivityStore, id: String, onBack: () -> Unit, onOpenMap: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var loaded by remember(id) { mutableStateOf<Loaded?>(null) }
@@ -150,7 +151,7 @@ fun DetailScreen(store: ActivityStore, id: String, onBack: () -> Unit) {
         ExtraStats(summary, profile, load)
 
         SectionTitle("Route")
-        RouteView(points, Modifier.fillMaxWidth().height(240.dp))
+        RouteSection(points, onOpenMap)
 
         SectionTitle("Charts")
         ActivityCharts(profile, summary.type)
@@ -230,9 +231,42 @@ private fun axisNumber(v: Double): String = when {
     else -> String.format(Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
 }
 
+/** Route on an OpenStreetMap map (tap to explore), or the simple drawing when maps are off or offline. */
+@Composable
+private fun RouteSection(points: List<TrackPoint>, onOpenMap: () -> Unit) {
+    val styleUrl = Settings.state.value.mapStyle.url
+    var failed by remember { mutableStateOf(false) }
+    if (styleUrl == null || failed || points.size < 2) {
+        RouteView(points, Modifier.fillMaxWidth().height(240.dp))
+        if (failed) {
+            Text("Map unavailable (offline?), showing the simple drawing.", style = MaterialTheme.typography.bodySmall)
+        }
+        return
+    }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(260.dp)
+            .clip(RoundedCornerShape(12.dp)),
+    ) {
+        RouteMap(points, styleUrl, Modifier.matchParentSize(), onFailed = { failed = true })
+        // Transparent layer: taps open the full-screen map, drags scroll the page.
+        Box(Modifier.matchParentSize().clickable(onClick = onOpenMap))
+        Text(
+            "Tap to explore",
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(8.dp)
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f), RoundedCornerShape(6.dp))
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+}
+
 /** Draws the GPS track scaled to fit, with start/end markers and a scale bar. */
 @Composable
-private fun RouteView(points: List<TrackPoint>, modifier: Modifier) {
+internal fun RouteView(points: List<TrackPoint>, modifier: Modifier) {
     val line = MaterialTheme.colorScheme.primary
     val bg = MaterialTheme.colorScheme.surfaceVariant
     val ink = MaterialTheme.colorScheme.onSurfaceVariant
@@ -375,6 +409,29 @@ private fun ExtraStats(summary: ActivitySummary, profile: List<ProfilePoint>, lo
             row.forEach { (label, m) -> StatTile(label, m, Modifier.weight(1f), compact = true) }
             if (row.size == 1) Box(Modifier.weight(1f))
         }
+    }
+}
+
+/** Full-screen map of an activity: pan, zoom, rotate. */
+@Composable
+fun MapScreen(store: ActivityStore, id: String, onBack: () -> Unit) {
+    var points by remember(id) { mutableStateOf<List<TrackPoint>?>(null) }
+    LaunchedEffect(id) { points = withContext(Dispatchers.IO) { store.points(id) } }
+    val styleUrl = Settings.state.value.mapStyle.url ?: com.running.tracker.settings.MapStyle.LIBERTY.url!!
+    var failed by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize()) {
+        val pts = points
+        when {
+            pts == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+            failed -> RouteView(pts, Modifier.fillMaxSize())
+            else -> RouteMap(pts, styleUrl, Modifier.fillMaxSize(), interactive = true, onFailed = { failed = true })
+        }
+        IconButton(
+            onClick = onBack,
+            modifier = Modifier
+                .padding(8.dp)
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f), RoundedCornerShape(50)),
+        ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
     }
 }
 

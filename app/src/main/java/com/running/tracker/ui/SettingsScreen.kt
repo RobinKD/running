@@ -33,6 +33,7 @@ import com.running.tracker.BuildConfig
 import com.running.tracker.model.ActivityType
 import com.running.tracker.settings.DEFAULT_STRIDE_RUN
 import com.running.tracker.settings.DEFAULT_STRIDE_WALK
+import com.running.tracker.settings.MapStyle
 import com.running.tracker.settings.Settings
 import com.running.tracker.settings.SpeedDisplay
 import com.running.tracker.settings.ThemeMode
@@ -70,6 +71,20 @@ fun SettingsScreen(onOpenLog: () -> Unit) {
                 Settings.update { it.copy(dynamicColor = v) }
             }
         }
+
+        Section("Map")
+        ChoiceRow("Map style", s.mapStyle, MapStyle.entries, { it.label }) { v -> Settings.update { it.copy(mapStyle = v) } }
+        if (s.mapStyle != MapStyle.OFF) {
+            SwitchRow("Live map while recording", "Shows your route as you go (uses mobile data)", s.liveMap) { v ->
+                Settings.update { it.copy(liveMap = v) }
+            }
+        }
+        Text(
+            "Maps © OpenStreetMap contributors, tiles by OpenFreeMap.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+        )
 
         Section("Recording")
         ChoiceRow("Default activity", s.defaultType, ActivityType.entries, { it.label }) { v ->

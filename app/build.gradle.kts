@@ -84,4 +84,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     // One-tap "Turn on location" dialog (falls back to system settings without Google Play services)
     implementation("com.google.android.gms:play-services-location:21.3.0")
+    // OpenStreetMap maps (vector tiles from OpenFreeMap, no API key)
+    implementation("org.maplibre.gl:android-sdk:11.13.5")
 }

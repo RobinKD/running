@@ -24,6 +24,14 @@ enum class SpeedDisplay(val label: String) {
 }
 
 /** Spoken updates during a recording. [distanceUnits] is in km or miles, depending on the units setting. */
+/** Map look. Styles come from OpenFreeMap (OpenStreetMap data, free, no key). */
+enum class MapStyle(val label: String, val url: String?) {
+    LIBERTY("Liberty (colourful)", "https://tiles.openfreemap.org/styles/liberty"),
+    BRIGHT("Bright", "https://tiles.openfreemap.org/styles/bright"),
+    POSITRON("Positron (light grey)", "https://tiles.openfreemap.org/styles/positron"),
+    OFF("No map (simple drawing)", null),
+}
+
 enum class VoiceInterval(val label: String, val distanceUnits: Double = 0.0, val minutes: Int = 0) {
     OFF("Off"),
     HALF("Every 0.5 km/mi", distanceUnits = 0.5),
@@ -52,6 +60,8 @@ data class AppSettings(
     val autoPause: Boolean = false,
     val keepScreenOn: Boolean = false,
     val useStepCounter: Boolean = true,
+    val mapStyle: MapStyle = MapStyle.LIBERTY,
+    val liveMap: Boolean = true,
     /** Learned stride lengths (m per step), updated after each run/walk with good GPS. */
     val strideRunM: Double = DEFAULT_STRIDE_RUN,
     val strideWalkM: Double = DEFAULT_STRIDE_WALK,
@@ -104,6 +114,8 @@ object Settings {
             autoPause = prefs.getBoolean("autoPause", d.autoPause),
             keepScreenOn = prefs.getBoolean("keepScreenOn", d.keepScreenOn),
             useStepCounter = prefs.getBoolean("useStepCounter", d.useStepCounter),
+            mapStyle = enumOr(prefs.getString("mapStyle", null), d.mapStyle),
+            liveMap = prefs.getBoolean("liveMap", d.liveMap),
             strideRunM = prefs.getFloat("strideRunM", d.strideRunM.toFloat()).toDouble(),
             strideWalkM = prefs.getFloat("strideWalkM", d.strideWalkM.toFloat()).toDouble(),
             voice = enumOr(prefs.getString("voice", null), d.voice),
@@ -125,6 +137,8 @@ object Settings {
             .putBoolean("autoPause", s.autoPause)
             .putBoolean("keepScreenOn", s.keepScreenOn)
             .putBoolean("useStepCounter", s.useStepCounter)
+            .putString("mapStyle", s.mapStyle.name)
+            .putBoolean("liveMap", s.liveMap)
             .putFloat("strideRunM", s.strideRunM.toFloat())
             .putFloat("strideWalkM", s.strideWalkM.toFloat())
             .putString("voice", s.voice.name)

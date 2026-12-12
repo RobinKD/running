@@ -35,6 +35,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -299,6 +301,7 @@ private fun LiveStats(state: TrackingSession.State, now: Long) {
                 StatTile("Cadence", Measure(state.cadenceSpm?.let { "%.0f".format(it) } ?: "–", "spm"), Modifier.weight(1f))
             }
         }
+        LiveMap(state)
         GpsDiagnostics(state, now)
         Spacer(Modifier.height(4.dp))
     }
@@ -344,3 +347,30 @@ private fun DiagRow(label: String, value: String) {
         Text(value, style = MaterialTheme.typography.bodyMedium)
     }
 }
+
+/** Live OpenStreetMap map following your position (can be turned off in settings). */
+@Composable
+private fun LiveMap(state: TrackingSession.State) {
+    val settings = Settings.state.collectAsState().value
+    val styleUrl = settings.mapStyle.url
+    var failed by remember { mutableStateOf(false) }
+    if (!settings.liveMap || styleUrl == null || failed) return
+    val points = remember(state.pointCount, state.status) { TrackingSession.trackSnapshot() }
+    androidx.compose.foundation.layout.Box(
+        Modifier
+            .fillMaxWidth()
+            .height(220.dp)
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)),
+    ) {
+        RouteMap(points, styleUrl, Modifier.fillMaxSize(), follow = true, onFailed = { failed = true })
+        // Keeps page scrolling working on top of the map.
+        androidx.compose.foundation.layout.Box(
+            Modifier.fillMaxSize().clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            ),
+        )
+    }
+}
+

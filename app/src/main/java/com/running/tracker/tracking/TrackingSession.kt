@@ -215,6 +215,10 @@ object TrackingSession {
         if (s.locationEnabled != enabled) _state.value = s.copy(locationEnabled = enabled)
     }
 
+    /** Copy of the track recorded so far (for the live map). */
+    @Synchronized
+    fun trackSnapshot(): List<TrackPoint> = points.toList()
+
     fun gpsSummary(s: State = _state.value): String = with(s.gps) {
         "GPS fixes received $received, kept $kept, rejected: accuracy $rejectedAccuracy, " +
             "standing still $stationary, outliers $outliers; longest gap ${longestGapMs / 1000} s"

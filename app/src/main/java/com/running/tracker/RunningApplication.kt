@@ -10,6 +10,7 @@ class RunningApplication : Application() {
         super.onCreate()
         AppLog.init(this)
         com.running.tracker.settings.Settings.init(this)
+        org.maplibre.android.MapLibre.getInstance(this) // map engine (OpenStreetMap)
 
         // Save crash details to the log before Android shows "Running has stopped".
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
