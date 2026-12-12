@@ -32,6 +32,17 @@ enum class MapStyle(val label: String, val url: String?) {
     OFF("No map (simple drawing)", null),
 }
 
+/**
+ * How much charts are smoothed: [windowS] is the averaging window for pace/speed,
+ * [radius] the number of neighbouring chart points averaged on each side.
+ */
+enum class ChartSmoothing(val label: String, val windowS: Double, val radius: Int) {
+    OFF("Off (most detail)", 5.0, 0),
+    LIGHT("Light", 15.0, 1),
+    MEDIUM("Medium", 30.0, 3),
+    STRONG("Strong", 60.0, 8),
+}
+
 enum class VoiceInterval(val label: String, val distanceUnits: Double = 0.0, val minutes: Int = 0) {
     OFF("Off"),
     HALF("Every 0.5 km/mi", distanceUnits = 0.5),
@@ -62,6 +73,7 @@ data class AppSettings(
     val useStepCounter: Boolean = true,
     val mapStyle: MapStyle = MapStyle.LIBERTY,
     val liveMap: Boolean = true,
+    val chartSmoothing: ChartSmoothing = ChartSmoothing.MEDIUM,
     /** Learned stride lengths (m per step), updated after each run/walk with good GPS. */
     val strideRunM: Double = DEFAULT_STRIDE_RUN,
     val strideWalkM: Double = DEFAULT_STRIDE_WALK,
@@ -116,6 +128,7 @@ object Settings {
             useStepCounter = prefs.getBoolean("useStepCounter", d.useStepCounter),
             mapStyle = enumOr(prefs.getString("mapStyle", null), d.mapStyle),
             liveMap = prefs.getBoolean("liveMap", d.liveMap),
+            chartSmoothing = enumOr(prefs.getString("chartSmoothing", null), d.chartSmoothing),
             strideRunM = prefs.getFloat("strideRunM", d.strideRunM.toFloat()).toDouble(),
             strideWalkM = prefs.getFloat("strideWalkM", d.strideWalkM.toFloat()).toDouble(),
             voice = enumOr(prefs.getString("voice", null), d.voice),
@@ -139,6 +152,7 @@ object Settings {
             .putBoolean("useStepCounter", s.useStepCounter)
             .putString("mapStyle", s.mapStyle.name)
             .putBoolean("liveMap", s.liveMap)
+            .putString("chartSmoothing", s.chartSmoothing.name)
             .putFloat("strideRunM", s.strideRunM.toFloat())
             .putFloat("strideWalkM", s.strideWalkM.toFloat())
             .putString("voice", s.voice.name)

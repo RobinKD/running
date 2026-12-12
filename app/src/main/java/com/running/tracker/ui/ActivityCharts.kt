@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.running.tracker.model.ActivityType
+import com.running.tracker.settings.ChartSmoothing
 import com.running.tracker.settings.Settings
 import com.running.tracker.settings.Units
 import com.running.tracker.stats.Analysis
@@ -47,6 +48,7 @@ fun ActivityCharts(profile: List<ProfilePoint>, type: ActivityType) {
         return
     }
     val units = Settings.state.value.units
+    val smoothing = Settings.state.value.chartSmoothing
     val hasAlt = remember(profile) { profile.count { it.alt != null } >= 3 }
     val hasSteps = remember(profile) { profile.count { it.steps != null } >= 3 && (profile.last().steps ?: 0) > 0 }
     val kinds = buildList {
@@ -57,7 +59,7 @@ fun ActivityCharts(profile: List<ProfilePoint>, type: ActivityType) {
         if (hasSteps) { add(ChartKind.CADENCE); add(ChartKind.STRIDE) }
     }
     // Only offer charts that have something to show.
-    val available = remember(profile, units) { kinds.filter { buildSeries(profile, it, byTime = false) != null } }
+    val available = remember(profile, units, smoothing) { kinds.filter { buildSeries(profile, it, byTime = false, smoothing) != null } }
     if (available.isEmpty()) {
         Text(
             if ((profile.lastOrNull()?.distM ?: 0.0) < 1.0) "No movement was recorded in this activity, so there's nothing to chart."
@@ -78,7 +80,7 @@ fun ActivityCharts(profile: List<ProfilePoint>, type: ActivityType) {
             FilterChip(selected = !byTime, onClick = { byTime = false }, label = { Text("By distance") })
             FilterChip(selected = byTime, onClick = { byTime = true }, label = { Text("By time") })
         }
-        val series = remember(profile, kind, byTime, units) { buildSeries(profile, kind, byTime) }
+        val series = remember(profile, kind, byTime, units, smoothing) { buildSeries(profile, kind, byTime, smoothing) }
         if (series == null) {
             Text("Not enough data for this chart", style = MaterialTheme.typography.bodyMedium)
             return@Column
@@ -140,11 +142,26 @@ private fun axisLabel(v: Double): String = when {
 
 private const val MAX_POINTS = 300
 
-private fun buildSeries(profile: List<ProfilePoint>, kind: ChartKind, byTime: Boolean): ChartSeries? {
-    // 30 s averaging, shorter for short activities so they still get a chart.
+/** Centred moving average over [radius] neighbours on each side (0 = unchanged). */
+private fun smooth(pts: List<Pair<Double, Double>>, radius: Int): List<Pair<Double, Double>> {
+    if (radius <= 0 || pts.size < 3) return pts
+    return pts.indices.map { i ->
+        val from = maxOf(0, i - radius)
+        val to = minOf(pts.lastIndex, i + radius)
+        var sum = 0.0
+        for (k in from..to) sum += pts[k].second
+        pts[i].first to sum / (to - from + 1)
+    }
+}
+
+private fun buildSeries(profile: List<ProfilePoint>, kind: ChartKind, byTime: Boolean, smoothing: ChartSmoothing): ChartSeries? {
+    // Averaging window from the smoothing setting, shorter for short activities so they still get a chart.
     val totalS = (profile.lastOrNull()?.movingMs ?: 0L) / 1000.0
-    val window = (totalS / 8).coerceIn(5.0, 30.0)
-    val cadenceWindow = ((profile.last().time - profile.first().time) / 1000.0 / 8).coerceIn(10.0, 30.0)
+    val window = minOf(smoothing.windowS, (totalS / 8).coerceAtLeast(5.0))
+    val cadenceWindow = minOf(
+        maxOf(smoothing.windowS, 10.0),
+        ((profile.last().time - profile.first().time) / 1000.0 / 8).coerceAtLeast(10.0),
+    )
     val raw: List<Double?> = when (kind) {
         ChartKind.PACE -> Analysis.rollingSpeed(profile, window).map { v -> v?.takeIf { it >= 0.3 }?.let { Fmt.bigUnitM / it } }
         ChartKind.GAP -> Analysis.rollingSpeed(profile, window, gradeAdjusted = true).map { v -> v?.takeIf { it >= 0.3 }?.let { Fmt.bigUnitM / it } }
@@ -162,10 +179,11 @@ private fun buildSeries(profile: List<ProfilePoint>, kind: ChartKind, byTime: Bo
         x to y
     }.distinctBy { it.first }
     if (pts.size < 2) return null
-    val sampled = if (pts.size <= MAX_POINTS) pts else {
+    val downsampled = if (pts.size <= MAX_POINTS) pts else {
         val step = pts.size.toDouble() / MAX_POINTS
         List(MAX_POINTS) { pts[(it * step).toInt()] } + pts.last()
     }
+    val sampled = smooth(downsampled, if (kind == ChartKind.ELEVATION) smoothing.radius / 2 else smoothing.radius)
     // Ignore the most extreme 5% so one bad GPS stretch doesn't squash the chart.
     val sorted = sampled.map { it.second }.sorted()
     val low = sorted[(sorted.size * 0.05).toInt()]

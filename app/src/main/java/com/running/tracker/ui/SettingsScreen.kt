@@ -33,6 +33,7 @@ import com.running.tracker.BuildConfig
 import com.running.tracker.model.ActivityType
 import com.running.tracker.settings.DEFAULT_STRIDE_RUN
 import com.running.tracker.settings.DEFAULT_STRIDE_WALK
+import com.running.tracker.settings.ChartSmoothing
 import com.running.tracker.settings.MapStyle
 import com.running.tracker.settings.Settings
 import com.running.tracker.settings.SpeedDisplay
@@ -66,6 +67,9 @@ fun SettingsScreen(onOpenLog: () -> Unit) {
         ChoiceRow("Walks show", s.walkDisplay, SpeedDisplay.entries, { rateLabel(it, s.units) }) { v -> Settings.update { it.copy(walkDisplay = v) } }
         ChoiceRow("Rides show", s.rideDisplay, SpeedDisplay.entries, { rateLabel(it, s.units) }) { v -> Settings.update { it.copy(rideDisplay = v) } }
         ChoiceRow("Theme", s.theme, ThemeMode.entries, { it.label }) { v -> Settings.update { it.copy(theme = v) } }
+        ChoiceRow("Chart smoothing", s.chartSmoothing, ChartSmoothing.entries, { it.label }) { v ->
+            Settings.update { it.copy(chartSmoothing = v) }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             SwitchRow("Wallpaper colours", "Use colours from your wallpaper (Android 12+)", s.dynamicColor) { v ->
                 Settings.update { it.copy(dynamicColor = v) }
