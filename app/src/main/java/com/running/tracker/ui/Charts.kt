@@ -338,8 +338,13 @@ fun BarChart(
     modifier: Modifier = Modifier,
     height: Dp = 180.dp,
     labelEvery: Int = 1,
+    /** Optional second series drawn as a bar next to each first bar (e.g. you vs a friend). */
+    values2: List<Double>? = null,
+    legend: List<String> = emptyList(),
 ) {
     if (values.isEmpty() || labels.size != values.size) return
+    val second = values2?.takeIf { it.size == values.size }
+    val secondColor = MaterialTheme.colorScheme.tertiary
     val measurer = rememberTextMeasurer()
     var selected by remember(values) { mutableStateOf<Int?>(null) }
     val slots = remember { FloatArray(2) } // left edge and slot width, updated while drawing
@@ -351,8 +356,9 @@ fun BarChart(
     val axisColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
     val labelStyle = TextStyle(fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
+    Column(modifier) {
     Canvas(
-        modifier
+        Modifier
             .fillMaxWidth()
             .height(height)
             .pointerInput(values) {
@@ -362,7 +368,7 @@ fun BarChart(
                 }
             },
     ) {
-        val maxV = values.max().coerceAtLeast(1e-9)
+        val maxV = maxOf(values.max(), second?.max() ?: 0.0).coerceAtLeast(1e-9)
         val step = niceStep(maxV, 4)
         val yMax = ceil(maxV / step) * step
         val ticks = generateSequence(0.0) { it + step }.takeWhile { it <= yMax + step * 1e-6 }.toList()
@@ -389,11 +395,27 @@ fun BarChart(
         values.forEachIndexed { i, v ->
             val x = leftPad + slot * i + (slot - barW) / 2
             val top = py(v)
-            drawRect(
-                if (i == selected || (selected == null && i == values.lastIndex)) lastColor else barColor,
-                topLeft = Offset(x, top),
-                size = androidx.compose.ui.geometry.Size(barW, topPad + h - top),
-            )
+            val highlighted = i == selected || (selected == null && i == values.lastIndex)
+            if (second == null) {
+                drawRect(
+                    if (highlighted) lastColor else barColor,
+                    topLeft = Offset(x, top),
+                    size = androidx.compose.ui.geometry.Size(barW, topPad + h - top),
+                )
+            } else {
+                val half = barW / 2
+                drawRect(
+                    if (highlighted) lastColor else barColor,
+                    topLeft = Offset(x, top),
+                    size = androidx.compose.ui.geometry.Size(half, topPad + h - top),
+                )
+                val top2 = py(second[i])
+                drawRect(
+                    if (highlighted) secondColor else secondColor.copy(alpha = 0.55f),
+                    topLeft = Offset(x + half, top2),
+                    size = androidx.compose.ui.geometry.Size(half, topPad + h - top2),
+                )
+            }
             if (i % labelEvery == 0 || i == values.lastIndex) {
                 val t = measurer.measure(labels[i], labelStyle)
                 val left = (x + barW / 2 - t.size.width / 2f).coerceAtLeast(0f)
@@ -408,15 +430,27 @@ fun BarChart(
         // Tapped bar: its label and value.
         val sel = selected
         if (sel != null) {
-            val t = measurer.measure("${labels[sel]}: ${yLabel(values[sel])} $yUnit".trim(), bubbleStyle)
+            val valueText = if (second != null) "${yLabel(values[sel])} / ${yLabel(second[sel])}" else yLabel(values[sel])
+            val t = measurer.measure("${labels[sel]}: $valueText $yUnit".trim(), bubbleStyle)
             val pad = 4.dp.toPx()
             val bw = t.size.width + 2 * pad
             val bh = t.size.height + 2 * pad
             val cx = leftPad + slot * sel + slot / 2
             val bx = (cx - bw / 2).coerceIn(0f, size.width - bw)
-            val by = (py(values[sel]) - bh - 4.dp.toPx()).coerceAtLeast(0f)
+            val by = (py(maxOf(values[sel], second?.get(sel) ?: 0.0)) - bh - 4.dp.toPx()).coerceAtLeast(0f)
             drawRoundRect(bubbleColor, topLeft = Offset(bx, by), size = Size(bw, bh), cornerRadius = CornerRadius(pad, pad))
             drawText(t, topLeft = Offset(bx + pad, by + pad))
         }
+    }
+    if (legend.isNotEmpty()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(top = 4.dp)) {
+            legend.forEachIndexed { i, name ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(10.dp).background(if (i == 0) lastColor else secondColor, CircleShape))
+                    Text(" $name", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }
     }
 }

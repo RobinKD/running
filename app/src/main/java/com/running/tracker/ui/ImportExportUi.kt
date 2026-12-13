@@ -23,6 +23,7 @@ fun ImportResultDialog(result: ImportResult, onDismiss: () -> Unit, onOpen: ((St
         title = {
             Text(
                 when {
+                    result.friendUpdates.isNotEmpty() && result.imported.isEmpty() -> "Received from a friend"
                     result.imported.isEmpty() && result.failures.isNotEmpty() -> "Import failed"
                     result.imported.isEmpty() -> "Nothing new to import"
                     else -> "Import complete"
@@ -34,6 +35,7 @@ fun ImportResultDialog(result: ImportResult, onDismiss: () -> Unit, onOpen: ((St
                 Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                result.friendUpdates.forEach { Text(it) }
                 val n = result.imported.size
                 if (n > 0) Text("Imported $n activit${if (n == 1) "y" else "ies"}.")
                 if (result.duplicates > 0) {

@@ -3,15 +3,19 @@ package com.running.tracker.data
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.running.tracker.friends.Friends
 import com.running.tracker.log.AppLog
 import com.running.tracker.model.ActivitySummary
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.xmlpull.v1.XmlPullParserException
+import java.io.ByteArrayInputStream
 
 class ImportResult(
     val imported: List<ActivitySummary>,
     val duplicates: Int,
     val failures: List<String>,
+    /** Friends' share packages received, e.g. "Received 12 activities from Alex (3 new)". */
+    val friendUpdates: List<String> = emptyList(),
 )
 
 /** Imports files chosen in the file picker or shared to the app from another app. */
@@ -25,13 +29,20 @@ object Importer {
         val imported = ArrayList<ActivitySummary>()
         val failures = ArrayList<String>()
         var duplicates = 0
+        val friendUpdates = ArrayList<String>()
 
         for (uri in uris) {
             val name = displayName(context, uri) ?: uri.lastPathSegment ?: "file"
             try {
                 val input = context.contentResolver.openInputStream(uri)
                     ?: throw ImportException("couldn't open the file")
-                input.use { stream ->
+                val bytes = input.use { it.readBytes() }
+                if (Friends.isPackage(bytes)) {
+                    val r = Friends.importPackage(bytes)
+                    friendUpdates += "Received ${r.total} activities from ${r.friend.name} (${r.newActivities} new)"
+                    continue
+                }
+                ByteArrayInputStream(bytes).use { stream ->
                     val tracks = TrackImport.parse(stream, name) { entry, e ->
                         failures += "$entry: ${reason(e)}"
                         AppLog.w("Import", "Skipped $entry: ${reason(e)}")
@@ -51,7 +62,7 @@ object Importer {
             "Imported ${imported.size} activit${if (imported.size == 1) "y" else "ies"}, " +
                 "$duplicates already present, ${failures.size} failed",
         )
-        return ImportResult(imported, duplicates, failures)
+        return ImportResult(imported, duplicates, failures, friendUpdates)
     }
 
     private fun reason(e: Exception): String = when (e) {

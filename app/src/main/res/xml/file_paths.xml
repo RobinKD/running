@@ -3,4 +3,5 @@
     <cache-path name="gpx" path="gpx/" />
     <cache-path name="updates" path="updates/" />
     <cache-path name="logs" path="logs-export/" />
+    <cache-path name="share" path="share/" />
 </paths>

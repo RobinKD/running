@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
@@ -40,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import com.running.tracker.data.ActivityStore
 import com.running.tracker.data.ImportResult
 import com.running.tracker.data.Importer
+import com.running.tracker.friends.DeepLinks
 import com.running.tracker.settings.Settings
 import com.running.tracker.settings.ThemeMode
 import com.running.tracker.update.UpdatePrompt
@@ -51,6 +53,9 @@ private sealed interface Screen {
     data object Record : Screen
     data object History : Screen
     data object Progress : Screen
+    data object Friends : Screen
+    data class Friend(val id: String) : Screen
+    data object Nearby : Screen
     data object Settings : Screen
     data object Log : Screen
     data class Detail(val id: String) : Screen
@@ -86,6 +91,10 @@ fun RunningApp(store: ActivityStore) {
     UpdatePrompt()
     StartupNotice(onOpenLog = { screen = Screen.Log })
 
+    // Friend links (running://friend, running://request) open the Friends tab, which handles them.
+    val friendLink by DeepLinks.pending.collectAsState()
+    LaunchedEffect(friendLink) { if (friendLink != null) screen = Screen.Friends }
+
     // Import files shared to the app or opened with it from a file manager.
     var sharedImportResult by remember { mutableStateOf<ImportResult?>(null) }
     LaunchedEffect(Unit) {
@@ -104,7 +113,8 @@ fun RunningApp(store: ActivityStore) {
         )
     }
 
-    val isSubScreen = screen is Screen.Detail || screen is Screen.Map || screen == Screen.Log || screen == Screen.LiveMap
+    val isSubScreen = screen is Screen.Detail || screen is Screen.Map || screen == Screen.Log || screen == Screen.LiveMap ||
+        screen is Screen.Friend || screen == Screen.Nearby
     Scaffold(
         bottomBar = {
             if (!isSubScreen) {
@@ -126,6 +136,12 @@ fun RunningApp(store: ActivityStore) {
                         onClick = { screen = Screen.Progress },
                         icon = { Icon(Icons.Filled.Star, contentDescription = null) },
                         label = { Text("Progress") },
+                    )
+                    NavigationBarItem(
+                        selected = screen == Screen.Friends,
+                        onClick = { screen = Screen.Friends },
+                        icon = { Icon(Icons.Filled.Person, contentDescription = null) },
+                        label = { Text("Friends") },
                     )
                     NavigationBarItem(
                         selected = screen == Screen.Settings,
@@ -150,6 +166,19 @@ fun RunningApp(store: ActivityStore) {
                 }
                 Screen.History -> HistoryScreen(store, onOpen = { id -> screen = Screen.Detail(id) })
                 Screen.Progress -> ProgressScreen(store)
+                Screen.Friends -> FriendsScreen(
+                    store,
+                    onOpenFriend = { id -> screen = Screen.Friend(id) },
+                    onOpenNearby = { screen = Screen.Nearby },
+                )
+                is Screen.Friend -> {
+                    BackHandler { screen = Screen.Friends }
+                    FriendScreen(store, s.id, onBack = { screen = Screen.Friends })
+                }
+                Screen.Nearby -> {
+                    BackHandler { screen = Screen.Friends }
+                    NearbyScreen(store, onBack = { screen = Screen.Friends })
+                }
                 Screen.Settings -> SettingsScreen(onOpenLog = { screen = Screen.Log })
                 Screen.Log -> {
                     BackHandler { screen = Screen.Settings }

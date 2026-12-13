@@ -9,6 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.content.IntentCompat
 import com.running.tracker.data.ActivityStore
 import com.running.tracker.data.Importer
+import com.running.tracker.friends.DeepLinks
 import com.running.tracker.ui.RunningApp
 import com.running.tracker.ui.RunningTheme
 
@@ -32,6 +33,11 @@ class MainActivity : ComponentActivity() {
 
     /** Files opened with, or shared to, Running are queued for import. */
     private fun handleIncomingFiles(intent: Intent?) {
+        // Friend links (running://friend, running://request) are handled by the Friends screen.
+        if (intent?.action == Intent.ACTION_VIEW && intent.data?.scheme == "running") {
+            intent.data?.let { DeepLinks.pending.value = it }
+            return
+        }
         val uris: List<Uri> = when (intent?.action) {
             Intent.ACTION_VIEW -> listOfNotNull(intent.data)
             Intent.ACTION_SEND ->

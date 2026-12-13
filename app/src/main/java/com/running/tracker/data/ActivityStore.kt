@@ -176,7 +176,7 @@ class ActivityStore(context: Context) {
         }
     }
 
-    private fun summaryToJson(s: ActivitySummary): JSONObject {
+    internal fun summaryToJson(s: ActivitySummary): JSONObject {
         val efforts = JSONObject()
         s.bestEfforts.forEach { (d, ms) -> efforts.put(d.toString(), ms) }
         return JSONObject()
@@ -196,7 +196,7 @@ class ActivityStore(context: Context) {
             }
     }
 
-    private fun summaryFromJson(o: JSONObject): ActivitySummary {
+    internal fun summaryFromJson(o: JSONObject): ActivitySummary {
         val efforts = o.optJSONObject("bestEfforts")?.let { e ->
             e.keys().asSequence().associate { it.toInt() to e.getLong(it) }
         } ?: emptyMap()
