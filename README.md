@@ -9,6 +9,7 @@ No account, no ads, no server: your activities stay on your phone.
 - Charts for pace, grade-adjusted pace, speed, elevation, grade, cadence and stride; splits and best efforts
 - Progress: weekly, monthly and yearly totals, streaks, best efforts over time
 - Fitness from pace alone: training load, Fitness/Fatigue/Form, VO2max estimate and race predictions
+- Friends: add each other with a QR code, send activity stats through any messaging app or phone to phone, leaderboard and side-by-side progress
 - Import and export GPX/TCX (Strava, Garmin, Komoot…), plus a full backup in one ZIP
 - Metric or imperial, light or dark, auto-pause, keep screen on
 

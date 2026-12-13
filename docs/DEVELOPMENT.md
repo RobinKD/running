@@ -76,6 +76,17 @@ Line charts: pinch to zoom on the X axis, drag horizontally to move once zoomed,
 
 With auto-pause on, the timer stops after 5 s of standing still (as detected by the GPS) and restarts as soon as you move.
 
+### Friends (`friends/`, `ui/FriendsUi.kt`)
+
+There's no server: friends exchange files, or connect phone to phone.
+
+- **Identity:** each install has a random ID (created once) and a display name. The QR code and the friend link are `running://friend?v=1&id=…&name=…`. Scanning uses Google's code scanner, which needs no camera permission; a phone camera app can also open the link.
+- **Share package:** a ZIP containing `share.json` with the sender's ID and name and the **stats** of the chosen activities, never GPS routes. It's sent through the share sheet (Signal, WhatsApp, email…). Opening it in Running, or "Open received file", stores it under that friend, and the sender is added as a friend if needed.
+- **No duplicates:** received activities are stored by activity ID (start time). Sending overlapping selections ("this week", then "this month") replaces rather than duplicates, and only truly new ones count as new.
+- **Request:** a message with `running://request?…`. When the friend opens it, Running offers to choose and send activities back. Messaging apps don't always make custom links clickable; the message also says where to find the button.
+- **Nearby:** Google Nearby Connections, point to point. One phone advertises while showing its QR code; the other scans it, then searches for exactly that ID and connects. The advertising phone accepts the incoming connection while its code is on screen. Packages go as a file payload; "Ask for theirs" sends a small request message. Needs Bluetooth, Wi-Fi and location permissions, requested when used.
+- **Compare:** the leaderboard (week/month/year by distance, time or elevation, per activity type) and the friend page (weekly distance side by side, totals, Fitness curves, best efforts and VO2max) use only what friends have sent.
+
 ### Import and export
 
 - **Import** (Activities → Import GPX/TCX): accepts GPX (most apps), TCX (Garmin, TrainingPeaks) and ZIPs of them, including the **Export all** backup. You can also share or "Open with" a file from other apps. Activities already present, matched by start time, are skipped. Routes without timestamps can't be imported.
@@ -113,6 +124,8 @@ What the GPS messages mean:
 | `ui/*Screen.kt` | Record, Activities, Activity detail, Progress, Settings, Log |
 | `ui/ActivityCharts.kt` | Chart picker on the activity screen |
 | `update/*` | GitHub release check, download and install |
+| `friends/*` | Identity, friends and their shared stats, Nearby exchange |
+| `ui/FriendsUi.kt` | Friends tab, friend comparison, activity picker, Nearby screen |
 | `log/AppLog.kt` | On-device log, crash capture, log export |
 
 ## Screenshots for the README
