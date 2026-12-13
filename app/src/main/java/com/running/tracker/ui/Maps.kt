@@ -10,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
@@ -56,7 +57,10 @@ fun RouteMap(
     interactive: Boolean = false,
     follow: Boolean = false,
     onFailed: () -> Unit = {},
+    /** Called when the user pans or zooms the map with their fingers. */
+    onUserGesture: () -> Unit = {},
 ) {
+    val currentOnUserGesture by rememberUpdatedState(onUserGesture)
     val context = LocalContext.current
     val mapView = rememberMapViewWithLifecycle(context)
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
@@ -81,6 +85,9 @@ fun RouteMap(
             m.uiSettings.setAllGesturesEnabled(interactive)
             m.uiSettings.isCompassEnabled = interactive
             m.uiSettings.isLogoEnabled = false
+            m.addOnCameraMoveStartedListener { reason ->
+                if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) currentOnUserGesture()
+            }
             m.setStyle(Style.Builder().fromUri(styleUrl)) { st ->
                 addRouteLayers(st, lineColor)
                 style = st
@@ -89,7 +96,7 @@ fun RouteMap(
     }
 
     // Update the line whenever points are added (live) or the style finished loading.
-    LaunchedEffect(style, points.size) {
+    LaunchedEffect(style, points.size, follow) {
         val st = style ?: return@LaunchedEffect
         val m = map ?: return@LaunchedEffect
         st.getSourceAs<GeoJsonSource>(ROUTE_SOURCE)?.setGeoJson(routeFeatures(points))

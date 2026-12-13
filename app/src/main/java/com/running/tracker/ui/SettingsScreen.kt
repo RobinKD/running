@@ -116,7 +116,8 @@ fun SettingsScreen(onOpenLog: () -> Unit) {
         if (s.useStepCounter) {
             ActionRow(
                 "Learned stride length",
-                "Run ${Fmt.stride(s.strideRunM)} · Walk ${Fmt.stride(s.strideWalkM)}. Tap to reset.",
+                "Running ${Fmt.stride(s.strideRunM)} · Walking ${Fmt.stride(s.strideWalkM)} " +
+                    "(told apart by cadence, so walking breaks don't affect your running stride). Tap to reset.",
             ) {
                 Settings.update { it.copy(strideRunM = DEFAULT_STRIDE_RUN, strideWalkM = DEFAULT_STRIDE_WALK) }
             }

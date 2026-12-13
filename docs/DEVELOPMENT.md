@@ -49,8 +49,8 @@ Fixes less accurate than the **GPS accuracy filter** setting (default 25 m) are 
 The phone's hardware step counter (needs the "physical activity" permission) is combined with GPS:
 
 - **No steps for 4 s:** you're standing still. No distance is added, however much the GPS drifts. This removes the ±15 m wandering that used to add distance while the phone sat still.
-- **Stepping with a good fix** (accuracy ≤ 20 m): GPS distance is used, and the stride length is learned from it (metres per step, saved separately for runs and walks after each activity).
-- **Stepping with a weak or missing fix:** steps × learned stride. Track points are still stored every 3 s (best known position plus step distance), so charts and the map keep working. Indoors or on a treadmill, steps alone give the distance.
+- **Stepping with a good fix** (accuracy ≤ 20 m): GPS distance is used. The stride length is learned from stretches with a precise fix (≤ 12 m, at least 40 m and 30 steps), separately for the **running and walking gaits**, told apart by cadence: running at 140 steps/min or more, walking at 125 or less, with anything in between ignored. Walking breaks during a run therefore teach the walking stride, not the running one. Once a gait has 3 samples, samples more than 30% away from its stride are rejected.
+- **Stepping with a weak or missing fix:** steps × the learned stride for the current gait (from the live cadence). Track points are still stored every 3 s (best known position plus step distance), so charts and the map keep working. Indoors or on a treadmill, steps alone give the distance.
 
 Each track point stores the cumulative distance and step count measured live, so saved stats, charts, splits and TCX export use the combined distance. Rides and phones without a step counter use GPS only. When the Doppler speed's own reported uncertainty is large, the "moving" threshold rises with it.
 
@@ -66,7 +66,11 @@ Activities saved by older versions get these statistics computed the first time 
 
 ### Map (`ui/Maps.kt`)
 
-Maps use MapLibre Android with OpenFreeMap vector tiles: OpenStreetMap data, free, no API key, attribution shown on the map. The style is chosen in Settings (Liberty, Bright, Positron, or no map). The activity screen shows a static preview; tap it for a full-screen map you can pan and zoom. While recording, an optional live map follows your position. If the map can't load (offline), the simple drawing is shown instead. Only ARM native code is shipped, which keeps the APK at about 32 MB instead of 58 MB.
+Maps use MapLibre Android with OpenFreeMap vector tiles: OpenStreetMap data, free, no API key, attribution shown on the map. The style is chosen in Settings (Liberty, Bright, Positron, or no map). The activity screen shows a static preview; tap it for a full-screen map you can pan and zoom. While recording, an optional live map follows your position; tap it for a full-screen live map with zoom and a **Follow me** button to re-centre after panning.
+
+### Charts
+
+Line charts: pinch to zoom on the X axis, drag horizontally to move once zoomed, tap for the values at a point, double-tap to reset. When zoomed in, the Y axis fits the visible part. Bar charts: tap a bar for its value. If the map can't load (offline), the simple drawing is shown instead. Only ARM native code is shipped, which keeps the APK at about 32 MB instead of 58 MB.
 
 ### Auto-pause
 

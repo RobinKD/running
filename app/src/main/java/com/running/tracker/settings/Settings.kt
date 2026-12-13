@@ -56,6 +56,16 @@ enum class VoiceInterval(val label: String, val distanceUnits: Double = 0.0, val
 const val DEFAULT_STRIDE_RUN = 1.0
 const val DEFAULT_STRIDE_WALK = 0.72
 
+/** Running and walking are told apart by cadence (steps per minute). */
+object Gait {
+    /** Learning: a stretch counts as running only at or above this cadence… */
+    const val RUN_MIN_SPM = 140.0
+    /** …and as walking only at or below this one. Stretches in between are ignored. */
+    const val WALK_MAX_SPM = 125.0
+    /** Using: which learned stride to apply for distance from steps. */
+    const val SPLIT_SPM = 133.0
+}
+
 data class AppSettings(
     // Units & display
     val units: Units = Units.METRIC,
@@ -74,7 +84,10 @@ data class AppSettings(
     val mapStyle: MapStyle = MapStyle.LIBERTY,
     val liveMap: Boolean = true,
     val chartSmoothing: ChartSmoothing = ChartSmoothing.MEDIUM,
-    /** Learned stride lengths (m per step), updated after each run/walk with good GPS. */
+    /**
+     * Learned stride lengths (m per step) for the running and walking gaits, whatever the
+     * activity type: walking breaks during a run teach the walking stride, not the running one.
+     */
     val strideRunM: Double = DEFAULT_STRIDE_RUN,
     val strideWalkM: Double = DEFAULT_STRIDE_WALK,
     // Voice
@@ -83,6 +96,13 @@ data class AppSettings(
     val autoUpdateCheck: Boolean = true,
 ) {
     fun strideFor(type: ActivityType): Double = if (type == ActivityType.WALK) strideWalkM else strideRunM
+
+    /** Stride for the current gait, from cadence; falls back to the activity type. */
+    fun strideFor(cadenceSpm: Double?, type: ActivityType): Double = when {
+        cadenceSpm == null -> strideFor(type)
+        cadenceSpm >= Gait.SPLIT_SPM -> strideRunM
+        else -> strideWalkM
+    }
 
     fun displayFor(type: ActivityType): SpeedDisplay = when (type) {
         ActivityType.RUN -> runDisplay
@@ -129,8 +149,9 @@ object Settings {
             mapStyle = enumOr(prefs.getString("mapStyle", null), d.mapStyle),
             liveMap = prefs.getBoolean("liveMap", d.liveMap),
             chartSmoothing = enumOr(prefs.getString("chartSmoothing", null), d.chartSmoothing),
-            strideRunM = prefs.getFloat("strideRunM", d.strideRunM.toFloat()).toDouble(),
-            strideWalkM = prefs.getFloat("strideWalkM", d.strideWalkM.toFloat()).toDouble(),
+            // "Gait" keys: strides learned by the old per-activity method (mixed with walking breaks) are dropped.
+            strideRunM = prefs.getFloat("strideRunGaitM", d.strideRunM.toFloat()).toDouble(),
+            strideWalkM = prefs.getFloat("strideWalkGaitM", d.strideWalkM.toFloat()).toDouble(),
             voice = enumOr(prefs.getString("voice", null), d.voice),
             autoUpdateCheck = prefs.getBoolean("autoUpdateCheck", d.autoUpdateCheck),
         )
@@ -153,8 +174,8 @@ object Settings {
             .putString("mapStyle", s.mapStyle.name)
             .putBoolean("liveMap", s.liveMap)
             .putString("chartSmoothing", s.chartSmoothing.name)
-            .putFloat("strideRunM", s.strideRunM.toFloat())
-            .putFloat("strideWalkM", s.strideWalkM.toFloat())
+            .putFloat("strideRunGaitM", s.strideRunM.toFloat())
+            .putFloat("strideWalkGaitM", s.strideWalkM.toFloat())
             .putString("voice", s.voice.name)
             .putBoolean("autoUpdateCheck", s.autoUpdateCheck)
             .apply()

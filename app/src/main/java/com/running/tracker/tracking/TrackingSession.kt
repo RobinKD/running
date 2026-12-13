@@ -4,6 +4,7 @@ import android.location.Location
 import com.running.tracker.log.AppLog
 import com.running.tracker.model.ActivityType
 import com.running.tracker.model.TrackPoint
+import com.running.tracker.settings.Gait
 import com.running.tracker.settings.Settings
 import com.running.tracker.stats.ElevationGain
 import com.running.tracker.stats.Geo
@@ -18,8 +19,9 @@ import kotlin.math.max
  *
  * Distance for runs and walks combines GPS and the step counter:
  *  - no steps for a few seconds → you're standing still, no distance (whatever the GPS says);
- *  - stepping with a good GPS fix → GPS distance, and the stride length is learned from it;
- *  - stepping with a poor or missing GPS fix → steps × learned stride.
+ *  - stepping with a good GPS fix → GPS distance, and the stride length is learned from it,
+ *    separately for the running and walking gaits (told apart by cadence);
+ *  - stepping with a poor or missing GPS fix → steps × the learned stride for the current gait.
  * Rides, and phones without a step counter, use GPS only.
  */
 object TrackingSession {
@@ -61,7 +63,10 @@ object TrackingSession {
         val stepsActive: Boolean = false,
         val steps: Int = 0,
         val cadenceSpm: Double? = null,
+        /** Stride currently used for distance from steps. */
         val strideM: Double = 0.0,
+        val strideRunM: Double = 0.0,
+        val strideWalkM: Double = 0.0,
         val stepDistanceM: Double = 0.0,
         val source: Source = Source.WAITING,
     ) {
@@ -91,6 +96,8 @@ object TrackingSession {
     private const val CLEAR_GPS_SPEED_MPS = 1.0
     /** With steps available, GPS distance is only trusted at this accuracy or better. */
     private const val GOOD_ACCURACY_M = 20f
+    /** Stride is only learned from fixes at least this accurate. */
+    private const val LEARN_ACCURACY_M = 12f
     /** In step mode, store a track point at least this often (for charts and the map). */
     private const val STEP_POINT_INTERVAL_MS = 3_000L
     /** Steps count as distance on their own when no GPS fix arrived for this long. */
@@ -116,7 +123,9 @@ object TrackingSession {
     private var reanchor = false          // next GPS point: don't add the jump, steps covered it
     private var strideWindowM = 0.0
     private var strideWindowSteps = 0
-    private var strideSamples = 0
+    private var strideWindowStart = 0L
+    private var runSamples = 0
+    private var walkSamples = 0
     private var lastSource = Source.WAITING
 
     @Synchronized
@@ -135,12 +144,16 @@ object TrackingSession {
         reanchor = false
         strideWindowM = 0.0
         strideWindowSteps = 0
-        strideSamples = 0
+        strideWindowStart = 0L
+        runSamples = 0
+        walkSamples = 0
         lastSource = Source.WAITING
         val now = System.currentTimeMillis()
         _state.value = State(
             status = Status.RECORDING, type = type, startTime = now, resumedAt = now,
             strideM = Settings.current.strideFor(type),
+            strideRunM = Settings.current.strideRunM,
+            strideWalkM = Settings.current.strideWalkM,
         )
         AppLog.setRecording(true)
         AppLog.i(TAG, "Recording started (${type.label})")
@@ -203,12 +216,23 @@ object TrackingSession {
     }
 
     private fun saveLearnedStride(s: State) {
-        if (strideSamples < 3 || s.type == ActivityType.RIDE) return
-        val stride = s.strideM
+        if (s.type == ActivityType.RIDE) return
+        val saveRun = runSamples >= 3
+        val saveWalk = walkSamples >= 3
+        if (!saveRun && !saveWalk) return
         Settings.update {
-            if (s.type == ActivityType.WALK) it.copy(strideWalkM = stride) else it.copy(strideRunM = stride)
+            it.copy(
+                strideRunM = if (saveRun) s.strideRunM else it.strideRunM,
+                strideWalkM = if (saveWalk) s.strideWalkM else it.strideWalkM,
+            )
         }
-        AppLog.i("Steps", String.format(Locale.US, "Learned %s stride: %.2f m", s.type.label.lowercase(), stride))
+        AppLog.i(
+            "Steps",
+            String.format(
+                Locale.US, "Learned stride: running %.2f m (%d samples), walking %.2f m (%d samples)",
+                s.strideRunM, runSamples, s.strideWalkM, walkSamples,
+            ),
+        )
     }
 
     @Synchronized
@@ -260,11 +284,13 @@ object TrackingSession {
         val delta = stepsTotal - stepsCounted
         stepsCounted = stepsTotal
         if (delta <= 0) return s
-        val d = delta * s.strideM
+        val stride = strideForCadence(s)
+        val d = delta * stride
         reanchor = true
         setSource(Source.STEPS)
-        val speed = s.cadenceSpm?.let { it * s.strideM / 60.0 }
+        val speed = s.cadenceSpm?.let { it * stride / 60.0 }
         return s.copy(
+            strideM = stride,
             distanceM = s.distanceM + d,
             stepDistanceM = s.stepDistanceM + d,
             currentSpeedMps = speed ?: s.currentSpeedMps,
@@ -369,7 +395,7 @@ object TrackingSession {
                     else -> Geo.distanceM(prev.lat, prev.lon, o.lat, o.lon)
                 }
                 val stepsDelta = stepsTotal - stepsCounted
-                if (stepsAlive && !reanchor) s = s.copy(strideM = learnStride(s.strideM, step, stepsDelta))
+                if (stepsAlive && !reanchor) s = learnStride(s, step, stepsDelta, now, acc)
                 stepsCounted = stepsTotal
                 reanchor = false
                 setSource(Source.GPS)
@@ -396,22 +422,55 @@ object TrackingSession {
         }
     }
 
-    /** Learns metres per step from stretches where GPS is good. Returns the updated stride. */
-    private fun learnStride(stride: Double, gpsStepM: Double, steps: Int): Double {
-        if (steps <= 0) return stride
-        strideWindowM += gpsStepM
-        strideWindowSteps += steps
-        var updated = stride
-        if (strideWindowM >= 60.0 && strideWindowSteps >= 40) {
-            val sample = strideWindowM / strideWindowSteps
-            if (sample in 0.3..2.5) {
-                updated = stride * 0.8 + sample * 0.2
-                strideSamples++
-            }
+    private fun strideForCadence(s: State): Double = when {
+        s.cadenceSpm == null -> if (s.type == ActivityType.WALK) s.strideWalkM else s.strideRunM
+        s.cadenceSpm >= Gait.SPLIT_SPM -> s.strideRunM
+        else -> s.strideWalkM
+    }
+
+    /**
+     * Learns metres per step from short stretches (≥ 40 m, ≥ 30 steps) with an accurate GPS fix.
+     * Each stretch is classified by its cadence: clearly running, clearly walking, or ignored.
+     * Samples far from the current estimate (e.g. a stretch mixing running and walking) are rejected.
+     */
+    private fun learnStride(s: State, gpsStepM: Double, steps: Int, now: Long, acc: Float?): State {
+        if (steps <= 0) return s
+        if ((acc ?: Float.MAX_VALUE) > LEARN_ACCURACY_M) { // only learn from precise fixes
             strideWindowM = 0.0
             strideWindowSteps = 0
+            strideWindowStart = 0L
+            return s
         }
-        return updated
+        if (strideWindowStart == 0L) strideWindowStart = now
+        strideWindowM += gpsStepM
+        strideWindowSteps += steps
+        if (strideWindowM < 40.0 || strideWindowSteps < 30) return s
+
+        val minutes = (now - strideWindowStart) / 60_000.0
+        val cadence = if (minutes > 0) strideWindowSteps / minutes else 0.0
+        val sample = strideWindowM / strideWindowSteps
+        strideWindowM = 0.0
+        strideWindowSteps = 0
+        strideWindowStart = now
+        // The live cadence must agree with the stretch's cadence, otherwise the gait changed mid-way.
+        val live = s.cadenceSpm ?: cadence
+        if (kotlin.math.abs(live - cadence) > 15) return s
+
+        return when {
+            cadence >= Gait.RUN_MIN_SPM && sample in 0.6..2.2 -> {
+                if (runSamples >= 3 && kotlin.math.abs(sample - s.strideRunM) > 0.3 * s.strideRunM) return s
+                val alpha = if (runSamples < 3) 0.5 else 0.2
+                runSamples++
+                s.copy(strideRunM = s.strideRunM + alpha * (sample - s.strideRunM))
+            }
+            cadence in 40.0..Gait.WALK_MAX_SPM && sample in 0.35..1.2 -> {
+                if (walkSamples >= 3 && kotlin.math.abs(sample - s.strideWalkM) > 0.3 * s.strideWalkM) return s
+                val alpha = if (walkSamples < 3) 0.5 else 0.2
+                walkSamples++
+                s.copy(strideWalkM = s.strideWalkM + alpha * (sample - s.strideWalkM))
+            }
+            else -> s // between gaits, or implausible: ignore
+        }
     }
 
     private fun setSource(source: Source) {

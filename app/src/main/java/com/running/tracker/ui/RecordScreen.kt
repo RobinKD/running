@@ -35,6 +35,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.background
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.platform.LocalContext
@@ -54,7 +56,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun RecordScreen(store: ActivityStore, onSaved: (String) -> Unit) {
+fun RecordScreen(store: ActivityStore, onSaved: (String) -> Unit, onOpenLiveMap: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by TrackingSession.state.collectAsState()
@@ -182,7 +184,7 @@ fun RecordScreen(store: ActivityStore, onSaved: (String) -> Unit) {
                     }
                 }
             }
-            LiveStats(state, now)
+            LiveStats(state, now, onOpenLiveMap)
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (state.status == Status.RECORDING) {
@@ -263,7 +265,7 @@ private fun GpsStatusCard(preview: GpsPreview, onTurnOn: () -> Unit, onGrant: ()
 }
 
 @Composable
-private fun LiveStats(state: TrackingSession.State, now: Long) {
+private fun LiveStats(state: TrackingSession.State, now: Long, onOpenLiveMap: () -> Unit) {
     val elapsed = state.elapsedMs(now)
     val usesPace = Fmt.usesPace(state.type)
 
@@ -301,7 +303,7 @@ private fun LiveStats(state: TrackingSession.State, now: Long) {
                 StatTile("Cadence", Measure(state.cadenceSpm?.let { "%.0f".format(it) } ?: "–", "spm"), Modifier.weight(1f))
             }
         }
-        LiveMap(state)
+        LiveMap(state, onOpenLiveMap)
         GpsDiagnostics(state, now)
         Spacer(Modifier.height(4.dp))
     }
@@ -330,7 +332,9 @@ private fun GpsDiagnostics(state: TrackingSession.State, now: Long) {
                 DiagRow("Longest gap", "${g.longestGapMs / 1000} s")
                 if (state.stepsActive) {
                     DiagRow("Steps", state.steps.toString())
-                    DiagRow("Stride length (learned)", Fmt.stride(state.strideM).toString())
+                    DiagRow("Stride now", Fmt.stride(state.strideM).toString())
+                    DiagRow("Learned stride: running", Fmt.stride(state.strideRunM).toString())
+                    DiagRow("Learned stride: walking", Fmt.stride(state.strideWalkM).toString())
                     DiagRow("Distance from steps", Fmt.distance(state.stepDistanceM).toString())
                 } else {
                     DiagRow("Step counter", "Off")
@@ -350,7 +354,7 @@ private fun DiagRow(label: String, value: String) {
 
 /** Live OpenStreetMap map following your position (can be turned off in settings). */
 @Composable
-private fun LiveMap(state: TrackingSession.State) {
+private fun LiveMap(state: TrackingSession.State, onOpen: () -> Unit) {
     val settings = Settings.state.collectAsState().value
     val styleUrl = settings.mapStyle.url
     var failed by remember { mutableStateOf(false) }
@@ -363,14 +367,71 @@ private fun LiveMap(state: TrackingSession.State) {
             .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)),
     ) {
         RouteMap(points, styleUrl, Modifier.fillMaxSize(), follow = true, onFailed = { failed = true })
-        // Keeps page scrolling working on top of the map.
-        androidx.compose.foundation.layout.Box(
-            Modifier.fillMaxSize().clickable(
-                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                indication = null,
-                onClick = {},
-            ),
+        // Tap opens the full-screen map (pinch to zoom); drags still scroll the page.
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().clickable(onClick = onOpen))
+        Text(
+            "Tap to expand",
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(8.dp)
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f), androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                .padding(horizontal = 6.dp, vertical = 2.dp),
         )
+    }
+}
+
+/** Full-screen live map while recording: pinch to zoom, pan freely, "Follow me" to re-centre. */
+@Composable
+fun LiveMapScreen(onBack: () -> Unit) {
+    val state by TrackingSession.state.collectAsState()
+    val styleUrl = Settings.state.collectAsState().value.mapStyle.url ?: com.running.tracker.settings.MapStyle.LIBERTY.url!!
+    var follow by remember { mutableStateOf(true) }
+    var failed by remember { mutableStateOf(false) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(1000)
+        }
+    }
+    LaunchedEffect(state.status) { if (state.status == Status.IDLE) onBack() }
+    val points = remember(state.pointCount, state.status) { TrackingSession.trackSnapshot() }
+
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+        if (failed) {
+            Text("Map unavailable (offline?)", Modifier.align(Alignment.Center))
+        } else {
+            RouteMap(
+                points, styleUrl, Modifier.fillMaxSize(),
+                interactive = true, follow = follow,
+                onFailed = { failed = true }, onUserGesture = { follow = false },
+            )
+        }
+        androidx.compose.material3.IconButton(
+            onClick = onBack,
+            modifier = Modifier
+                .padding(8.dp)
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f), androidx.compose.foundation.shape.RoundedCornerShape(50)),
+        ) {
+            androidx.compose.material3.Icon(
+                androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back",
+            )
+        }
+        Card(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .padding(12.dp)
+                .fillMaxWidth(),
+        ) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                StatTile("Time", Fmt.duration(state.elapsedMs(now)), Modifier.weight(1f), compact = true)
+                StatTile("Distance", Fmt.distance(state.distanceM), Modifier.weight(1f), compact = true)
+                if (!follow) {
+                    Button(onClick = { follow = true }) { Text("Follow me") }
+                }
+            }
+        }
     }
 }
 

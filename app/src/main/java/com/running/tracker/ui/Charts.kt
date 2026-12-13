@@ -9,7 +9,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlin.math.abs
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,6 +46,9 @@ import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.pow
+
+/** Smallest visible part of a chart when zoomed in (2% of the X range). */
+private const val MIN_ZOOM_SPAN = 0.02f
 
 /** A "nice" tick step (1, 2, 2.5, 5 × 10ⁿ) giving about [target] ticks over [range]. */
 fun niceStep(range: Double, target: Int = 5): Double {
@@ -89,13 +108,90 @@ fun LineChart(
     val labelStyle = TextStyle(fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     val secondColor = MaterialTheme.colorScheme.tertiary
 
+    // Zoom window on the X axis, as fractions of the full range; reset when the data changes.
+    var viewStart by remember(xs) { mutableFloatStateOf(0f) }
+    var viewEnd by remember(xs) { mutableFloatStateOf(1f) }
+    var selected by remember(xs) { mutableStateOf<Int?>(null) }
+    val plot = remember { FloatArray(2) } // left edge and width of the plot area, updated while drawing
+    val xFullMin = xs.first()
+    val xFullMax = max(xs.last(), xFullMin + 1e-9)
+    val zoomed = viewStart > 0f || viewEnd < 1f
+    val cursorColor = MaterialTheme.colorScheme.onSurface
+    val bubbleColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.95f)
+    val bubbleStyle = TextStyle(fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+    fun xAtPixel(pxX: Float): Double {
+        val w = plot[1]
+        val f = if (w > 0f) ((pxX - plot[0]) / w).coerceIn(0f, 1f) else 0f
+        return xFullMin + (xFullMax - xFullMin) * (viewStart + (viewEnd - viewStart) * f)
+    }
+
     Column(modifier) {
-        Canvas(Modifier.fillMaxWidth().height(height)) {
-            // ---- Ranges and ticks ----
-            val xMin = xs.first()
-            val xMax = max(xs.last(), xMin + 1e-9)
-            var yMin = yMinOverride ?: minOf(ys.min(), second?.min() ?: Double.MAX_VALUE)
-            var yMax = yMaxOverride ?: maxOf(ys.max(), second?.max() ?: -Double.MAX_VALUE)
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .height(height)
+                // Two fingers: zoom and pan. One finger, once zoomed: horizontal drag pans.
+                // Vertical one-finger drags are left alone so the page still scrolls.
+                .pointerInput(xs) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        var panning = false
+                        do {
+                            val event = awaitPointerEvent()
+                            val pressed = event.changes.count { it.pressed }
+                            val w = plot[1]
+                            if (w > 0f && pressed >= 2) {
+                                val zoom = event.calculateZoom()
+                                val pan = event.calculatePan()
+                                val centroid = event.calculateCentroid(useCurrent = true)
+                                val span = viewEnd - viewStart
+                                val newSpan = (span / zoom).coerceIn(MIN_ZOOM_SPAN, 1f)
+                                val f = ((centroid.x - plot[0]) / w).coerceIn(0f, 1f)
+                                val focus = viewStart + span * f
+                                val start = (focus - f * newSpan - pan.x / w * newSpan).coerceIn(0f, 1f - newSpan)
+                                viewStart = start
+                                viewEnd = start + newSpan
+                                event.changes.forEach { it.consume() }
+                            } else if (w > 0f && pressed == 1 && viewEnd - viewStart < 1f) {
+                                val pan = event.calculatePan()
+                                if (!panning && abs(pan.x) > 2f && abs(pan.x) > abs(pan.y) * 1.5f) panning = true
+                                if (panning) {
+                                    val span = viewEnd - viewStart
+                                    val start = (viewStart - pan.x / w * span).coerceIn(0f, 1f - span)
+                                    viewStart = start
+                                    viewEnd = start + span
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }
+                .pointerInput(xs) {
+                    detectTapGestures(
+                        onTap = { o ->
+                            val x = xAtPixel(o.x)
+                            selected = xs.indices.minByOrNull { abs(xs[it] - x) }
+                        },
+                        onDoubleTap = {
+                            viewStart = 0f
+                            viewEnd = 1f
+                            selected = null
+                        },
+                    )
+                },
+        ) {
+            // ---- Ranges and ticks (visible window) ----
+            val xMin = xFullMin + (xFullMax - xFullMin) * viewStart
+            val xMax = max(xFullMin + (xFullMax - xFullMin) * viewEnd, xMin + 1e-9)
+            val visible = xs.indices.filter { xs[it] in xMin..xMax }.ifEmpty { xs.indices.toList() }
+            val zoomedNow = viewStart > 0f || viewEnd < 1f
+            // When zoomed in, fit the vertical axis to what's on screen (unless fixed by the caller).
+            fun lo(list: List<Double>) = if (zoomedNow) visible.minOf { list[it] } else list.min()
+            fun hi(list: List<Double>) = if (zoomedNow) visible.maxOf { list[it] } else list.max()
+            var yMin = (if (zoomedNow) null else yMinOverride) ?: minOf(lo(ys), second?.let { lo(it) } ?: Double.MAX_VALUE)
+            var yMax = (if (zoomedNow) null else yMaxOverride) ?: maxOf(hi(ys), second?.let { hi(it) } ?: -Double.MAX_VALUE)
+            if (zoomedNow && yMinOverride == 0.0) yMin = 0.0
             if (yMax - yMin < minYRange) {
                 val mid = (yMax + yMin) / 2
                 yMin = mid - minYRange / 2
@@ -120,6 +216,8 @@ fun LineChart(
             val w = size.width - leftPad - rightPad
             val h = size.height - topPad - bottomPad
             if (w <= 0 || h <= 0) return@Canvas
+            plot[0] = leftPad
+            plot[1] = w
 
             fun px(x: Double) = (leftPad + (x - xMin) / (xMax - xMin) * w).toFloat()
             fun py(y: Double): Float {
@@ -146,32 +244,34 @@ fun LineChart(
             drawLine(axisColor, Offset(leftPad, topPad), Offset(leftPad, topPad + h), strokeWidth = 1.5f)
             drawLine(axisColor, Offset(leftPad, topPad + h), Offset(leftPad + w, topPad + h), strokeWidth = 1.5f)
 
-            // ---- Data ----
-            val line = Path()
-            xs.indices.forEach { i ->
-                val x = px(xs[i])
-                val y = py(ys[i].coerceIn(yMin, yMax))
-                if (i == 0) line.moveTo(x, y) else line.lineTo(x, y)
-            }
-            if (fill) {
-                val baseline = topPad + h
-                val area = Path().apply {
-                    addPath(line)
-                    lineTo(px(xs.last()), baseline)
-                    lineTo(px(xs.first()), baseline)
-                    close()
-                }
-                drawPath(area, fillColor)
-            }
-            drawPath(line, lineColor, style = Stroke(width = 2.dp.toPx()))
-            if (second != null) {
-                val line2 = Path()
+            // ---- Data (clipped to the plot area when zoomed) ----
+            clipRect(left = leftPad, top = 0f, right = leftPad + w, bottom = topPad + h) {
+                val line = Path()
                 xs.indices.forEach { i ->
                     val x = px(xs[i])
-                    val y = py(second[i].coerceIn(yMin, yMax))
-                    if (i == 0) line2.moveTo(x, y) else line2.lineTo(x, y)
+                    val y = py(ys[i].coerceIn(yMin, yMax))
+                    if (i == 0) line.moveTo(x, y) else line.lineTo(x, y)
                 }
-                drawPath(line2, secondColor, style = Stroke(width = 2.dp.toPx()))
+                if (fill) {
+                    val baseline = topPad + h
+                    val area = Path().apply {
+                        addPath(line)
+                        lineTo(px(xs.last()), baseline)
+                        lineTo(px(xs.first()), baseline)
+                        close()
+                    }
+                    drawPath(area, fillColor)
+                }
+                drawPath(line, lineColor, style = Stroke(width = 2.dp.toPx()))
+                if (second != null) {
+                    val line2 = Path()
+                    xs.indices.forEach { i ->
+                        val x = px(xs[i])
+                        val y = py(second[i].coerceIn(yMin, yMax))
+                        if (i == 0) line2.moveTo(x, y) else line2.lineTo(x, y)
+                    }
+                    drawPath(line2, secondColor, style = Stroke(width = 2.dp.toPx()))
+                }
             }
 
             // ---- Units ----
@@ -179,7 +279,39 @@ fun LineChart(
             drawText(yu, topLeft = Offset(leftPad + 4.dp.toPx(), topPad))
             val xu = measurer.measure(xUnit, labelStyle)
             drawText(xu, topLeft = Offset(size.width - xu.size.width - rightPad, topPad + h - xu.size.height - 2.dp.toPx()))
+
+            // ---- Tapped point: cursor and values ----
+            val sel = selected
+            if (sel != null && sel in xs.indices) {
+                val x = px(xs[sel])
+                if (x in leftPad..(leftPad + w)) {
+                    drawLine(cursorColor.copy(alpha = 0.5f), Offset(x, topPad), Offset(x, topPad + h), strokeWidth = 1.5f)
+                    drawCircle(lineColor, radius = 4.dp.toPx(), center = Offset(x, py(ys[sel].coerceIn(yMin, yMax))))
+                    if (second != null) {
+                        drawCircle(secondColor, radius = 4.dp.toPx(), center = Offset(x, py(second[sel].coerceIn(yMin, yMax))))
+                    }
+                    val text = buildString {
+                        append(xLabel(xs[sel]))
+                        if (xUnit.isNotEmpty() && xUnit != "time") append(" ").append(xUnit)
+                        append(" · ").append(yLabel(ys[sel]))
+                        if (second != null) append(" / ").append(yLabel(second[sel]))
+                        if (yUnit.isNotEmpty() && yUnit != "time") append(" ").append(yUnit)
+                    }
+                    val t = measurer.measure(text, bubbleStyle)
+                    val pad = 4.dp.toPx()
+                    val bw = t.size.width + 2 * pad
+                    val bh = t.size.height + 2 * pad
+                    val bx = (x - bw / 2).coerceIn(leftPad, size.width - bw)
+                    drawRoundRect(bubbleColor, topLeft = Offset(bx, topPad), size = Size(bw, bh), cornerRadius = CornerRadius(pad, pad))
+                    drawText(t, topLeft = Offset(bx + pad, topPad + pad))
+                }
+            }
         }
+        Text(
+            if (zoomed) "Zoomed in · drag to move · double-tap to reset" else "Pinch to zoom · tap for values",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+        )
         if (legend.isNotEmpty()) {
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(top = 4.dp)) {
                 legend.forEachIndexed { i, name ->
@@ -209,13 +341,27 @@ fun BarChart(
 ) {
     if (values.isEmpty() || labels.size != values.size) return
     val measurer = rememberTextMeasurer()
+    var selected by remember(values) { mutableStateOf<Int?>(null) }
+    val slots = remember { FloatArray(2) } // left edge and slot width, updated while drawing
+    val bubbleColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.95f)
+    val bubbleStyle = TextStyle(fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     val barColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
     val lastColor = MaterialTheme.colorScheme.primary
     val gridColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
     val axisColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
     val labelStyle = TextStyle(fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-    Canvas(modifier.fillMaxWidth().height(height)) {
+    Canvas(
+        modifier
+            .fillMaxWidth()
+            .height(height)
+            .pointerInput(values) {
+                detectTapGestures { o ->
+                    val i = if (slots[1] > 0f) ((o.x - slots[0]) / slots[1]).toInt() else -1
+                    selected = if (i in values.indices && i != selected) i else null
+                }
+            },
+    ) {
         val maxV = values.max().coerceAtLeast(1e-9)
         val step = niceStep(maxV, 4)
         val yMax = ceil(maxV / step) * step
@@ -237,12 +383,14 @@ fun BarChart(
             drawText(t, topLeft = Offset(leftPad - t.size.width - 4.dp.toPx(), y - t.size.height / 2f))
         }
         val slot = w / values.size
+        slots[0] = leftPad
+        slots[1] = slot
         val barW = slot * 0.7f
         values.forEachIndexed { i, v ->
             val x = leftPad + slot * i + (slot - barW) / 2
             val top = py(v)
             drawRect(
-                if (i == values.lastIndex) lastColor else barColor,
+                if (i == selected || (selected == null && i == values.lastIndex)) lastColor else barColor,
                 topLeft = Offset(x, top),
                 size = androidx.compose.ui.geometry.Size(barW, topPad + h - top),
             )
@@ -256,5 +404,19 @@ fun BarChart(
         drawLine(axisColor, Offset(leftPad, topPad + h), Offset(leftPad + w, topPad + h), strokeWidth = 1.5f)
         val u = measurer.measure(yUnit, labelStyle)
         drawText(u, topLeft = Offset(0f, 0f))
+
+        // Tapped bar: its label and value.
+        val sel = selected
+        if (sel != null) {
+            val t = measurer.measure("${labels[sel]}: ${yLabel(values[sel])} $yUnit".trim(), bubbleStyle)
+            val pad = 4.dp.toPx()
+            val bw = t.size.width + 2 * pad
+            val bh = t.size.height + 2 * pad
+            val cx = leftPad + slot * sel + slot / 2
+            val bx = (cx - bw / 2).coerceIn(0f, size.width - bw)
+            val by = (py(values[sel]) - bh - 4.dp.toPx()).coerceAtLeast(0f)
+            drawRoundRect(bubbleColor, topLeft = Offset(bx, by), size = Size(bw, bh), cornerRadius = CornerRadius(pad, pad))
+            drawText(t, topLeft = Offset(bx + pad, by + pad))
+        }
     }
 }

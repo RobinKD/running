@@ -55,6 +55,7 @@ private sealed interface Screen {
     data object Log : Screen
     data class Detail(val id: String) : Screen
     data class Map(val id: String) : Screen
+    data object LiveMap : Screen
 }
 
 @Composable
@@ -103,7 +104,7 @@ fun RunningApp(store: ActivityStore) {
         )
     }
 
-    val isSubScreen = screen is Screen.Detail || screen is Screen.Map || screen == Screen.Log
+    val isSubScreen = screen is Screen.Detail || screen is Screen.Map || screen == Screen.Log || screen == Screen.LiveMap
     Scaffold(
         bottomBar = {
             if (!isSubScreen) {
@@ -138,7 +139,15 @@ fun RunningApp(store: ActivityStore) {
     ) { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
             when (val s = screen) {
-                Screen.Record -> RecordScreen(store, onSaved = { id -> screen = Screen.Detail(id) })
+                Screen.Record -> RecordScreen(
+                    store,
+                    onSaved = { id -> screen = Screen.Detail(id) },
+                    onOpenLiveMap = { screen = Screen.LiveMap },
+                )
+                Screen.LiveMap -> {
+                    BackHandler { screen = Screen.Record }
+                    LiveMapScreen(onBack = { screen = Screen.Record })
+                }
                 Screen.History -> HistoryScreen(store, onOpen = { id -> screen = Screen.Detail(id) })
                 Screen.Progress -> ProgressScreen(store)
                 Screen.Settings -> SettingsScreen(onOpenLog = { screen = Screen.Log })
