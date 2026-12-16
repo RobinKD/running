@@ -70,6 +70,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        resValues = true // app name and icon colour differ between Running and Running Dev
     }
 }
 
