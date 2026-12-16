@@ -22,6 +22,10 @@ jobs:
           java-version: "17"
 
       - uses: gradle/actions/setup-gradle@v5
+      - name: Check for library updates
+        continue-on-error: true
+        run: bash scripts/check-updates.sh
+
       - name: Restore signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
