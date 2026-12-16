@@ -75,23 +75,23 @@ android {
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.activity:activity-compose:1.9.3")
-    implementation(platform("androidx.compose:compose-bom:2024.10.01"))
+    implementation("androidx.core:core-ktx:1.19.1")
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     // One-tap "Turn on location" dialog (falls back to system settings without Google Play services)
-    implementation("com.google.android.gms:play-services-location:21.3.0")
+    implementation("com.google.android.gms:play-services-location:21.4.0")
     // OpenStreetMap maps (vector tiles from OpenFreeMap, no API key)
-    implementation("org.maplibre.gl:android-sdk:11.13.5")
+    implementation("org.maplibre.gl:android-sdk-opengl:13.6.1")
     // Friends: scan QR codes (Google code scanner, no camera permission), make QR codes, phone-to-phone transfer
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
-    implementation("com.google.zxing:core:3.5.3")
-    implementation("com.google.android.gms:play-services-nearby:19.3.0")
+    implementation("com.google.zxing:core:3.5.4")
+    implementation("com.google.android.gms:play-services-nearby:19.5.1")
     // Health Connect: heart rate, resting heart rate, weight, sleep, HRV; save activities
     implementation("androidx.health.connect:connect-client:1.1.0")
 }

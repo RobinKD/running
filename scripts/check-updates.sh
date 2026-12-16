@@ -6,7 +6,7 @@ M=https://repo1.maven.org/maven2
 P=https://plugins.gradle.org/m2
 latest() {
   curl -s --max-time 30 "$1/maven-metadata.xml" | grep -oE "<version>[^<]+</version>" | sed 's/<[^>]*>//g' \
-    | grep -viE "alpha|beta|rc|dev|-M[0-9]|eap|snapshot|pre" | sort -V | tail -1
+    | grep -viE "alpha|beta|rc|dev|-M[0-9]|eap|snapshot|pre|globe" | sort -V | tail -1
 }
 check() { # repo group:artifact
   local path="${2%%:*}"; path="${path//.//}/${2##*:}"
