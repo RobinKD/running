@@ -41,6 +41,12 @@ import com.running.tracker.settings.ThemeMode
 import com.running.tracker.settings.Units
 import com.running.tracker.settings.VoiceInterval
 import com.running.tracker.update.Updates
+import com.running.tracker.health.HealthData
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.health.connect.client.PermissionController
+import android.widget.Toast
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
 @Composable
@@ -135,6 +141,8 @@ fun SettingsScreen(onOpenLog: () -> Unit) {
             { v -> v.label.replace("km/mi", if (s.units == Units.IMPERIAL) "mi" else "km") },
         ) { v -> Settings.update { it.copy(voice = v) } }
 
+        HealthConnectSection(s)
+
         Section("App")
         SwitchRow("Check for updates", "Look for a new version when the app starts", s.autoUpdateCheck) { v ->
             Settings.update { it.copy(autoUpdateCheck = v) }
@@ -226,3 +234,89 @@ private fun rateLabel(d: SpeedDisplay, units: Units): String = when (d) {
     SpeedDisplay.PACE -> if (units == Units.IMPERIAL) "Pace (min/mi)" else "Pace (min/km)"
     SpeedDisplay.SPEED -> if (units == Units.IMPERIAL) "Speed (mph)" else "Speed (km/h)"
 }
+
+/** Settings → Health Connect: one switch per kind of data, each asking for its own permission. */
+@Composable
+private fun HealthConnectSection(s: com.running.tracker.settings.AppSettings) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    Section("Health Connect")
+    when (HealthData.availability(context)) {
+        HealthData.Availability.UNAVAILABLE -> {
+            Text(
+                "Health Connect isn't available on this phone.",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            )
+            return
+        }
+        HealthData.Availability.NEEDS_INSTALL_OR_UPDATE -> {
+            ActionRow("Install Health Connect", "Needed to use heart rate and other health data on this Android version") {
+                runCatching { context.startActivity(HealthData.installIntent()) }
+            }
+            return
+        }
+        HealthData.Availability.AVAILABLE -> Unit
+    }
+
+    // Which switch is waiting for the permission screen, and what turning it on means.
+    var pending by remember { mutableStateOf<Pair<Set<String>, (com.running.tracker.settings.AppSettings) -> com.running.tracker.settings.AppSettings>?>(null) }
+    val launcher = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) { granted ->
+        val p = pending ?: return@rememberLauncherForActivityResult
+        pending = null
+        if (granted.containsAll(p.first)) {
+            Settings.update(p.second)
+        } else {
+            Toast.makeText(context, "Permission not given in Health Connect", Toast.LENGTH_LONG).show()
+        }
+    }
+    fun toggle(on: Boolean, permissions: Set<String>, enable: (com.running.tracker.settings.AppSettings) -> com.running.tracker.settings.AppSettings, disable: (com.running.tracker.settings.AppSettings) -> com.running.tracker.settings.AppSettings) {
+        if (!on) {
+            Settings.update(disable)
+            return
+        }
+        scope.launch {
+            if (HealthData.granted(context).containsAll(permissions)) {
+                Settings.update(enable)
+            } else {
+                pending = permissions to enable
+                launcher.launch(permissions)
+            }
+        }
+    }
+
+    Text(
+        "Use data from your watch or other health apps. Each switch asks Health Connect for access to that data only.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+    )
+    SwitchRow("Heart rate during activities", "Heart-rate chart, average and max, time in zones", s.hcHeartRate) { on ->
+        toggle(on, HealthData.HEART_RATE, { it.copy(hcHeartRate = true) }, { it.copy(hcHeartRate = false) })
+    }
+    SwitchRow("Resting heart rate", "Personal heart-rate zones (heart-rate reserve) and recovery", s.hcResting) { on ->
+        toggle(on, HealthData.RESTING, { it.copy(hcResting = true) }, { it.copy(hcResting = false) })
+    }
+    SwitchRow("Body weight", "Calorie estimate for each activity", s.hcWeight) { on ->
+        toggle(on, HealthData.WEIGHT, { it.copy(hcWeight = true) }, { it.copy(hcWeight = false) })
+    }
+    SwitchRow("Sleep & heart-rate variability", "Recovery card on the Progress tab", s.hcRecovery) { on ->
+        toggle(on, HealthData.RECOVERY, { it.copy(hcRecovery = true) }, { it.copy(hcRecovery = false) })
+    }
+    SwitchRow("Save activities to Health Connect", "So Google Fit, Samsung Health, Fitbit… see them (no routes)", s.hcWrite) { on ->
+        toggle(on, HealthData.WRITE, { it.copy(hcWrite = true) }, { it.copy(hcWrite = false) })
+    }
+    if (s.hcWrite) {
+        ActionRow("Save all my activities now", "Adds or updates every activity in Health Connect") {
+            scope.launch {
+                val store = com.running.tracker.data.ActivityStore(context)
+                val n = withContext(Dispatchers.IO) {
+                    val weight = if (s.hcWeight) HealthData.weightKg(context, System.currentTimeMillis()) else null
+                    store.list().count { a -> HealthData.writeActivity(context, a, weight?.let { HealthData.calories(a, it) }) }
+                }
+                Toast.makeText(context, "Saved $n activities to Health Connect", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+}
+

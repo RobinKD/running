@@ -36,13 +36,14 @@ private enum class ChartKind(val label: String) {
     GRADE("Grade"),
     CADENCE("Cadence"),
     STRIDE("Stride length"),
+    HEART_RATE("Heart rate"),
 }
 
 private class ChartSeries(val xs: List<Double>, val ys: List<Double>, val low: Double, val high: Double)
 
 /** Chart picker for one activity, with distance or time on the X axis. */
 @Composable
-fun ActivityCharts(profile: List<ProfilePoint>, type: ActivityType) {
+fun ActivityCharts(profile: List<ProfilePoint>, type: ActivityType, heartRate: List<Pair<Long, Int>> = emptyList()) {
     if (profile.size < 3) {
         Text("Not enough points were recorded in this activity to draw charts.", style = MaterialTheme.typography.bodyMedium)
         return
@@ -57,9 +58,12 @@ fun ActivityCharts(profile: List<ProfilePoint>, type: ActivityType) {
         add(ChartKind.SPEED)
         if (hasAlt) { add(ChartKind.ELEVATION); add(ChartKind.GRADE) }
         if (hasSteps) { add(ChartKind.CADENCE); add(ChartKind.STRIDE) }
+        if (heartRate.size >= 3) add(ChartKind.HEART_RATE)
     }
     // Only offer charts that have something to show.
-    val available = remember(profile, units, smoothing) { kinds.filter { buildSeries(profile, it, byTime = false, smoothing) != null } }
+    val available = remember(profile, units, smoothing, heartRate) {
+        kinds.filter { buildSeries(profile, it, byTime = false, smoothing, heartRate) != null }
+    }
     if (available.isEmpty()) {
         Text(
             if ((profile.lastOrNull()?.distM ?: 0.0) < 1.0) "No movement was recorded in this activity, so there's nothing to chart."
@@ -80,7 +84,7 @@ fun ActivityCharts(profile: List<ProfilePoint>, type: ActivityType) {
             FilterChip(selected = !byTime, onClick = { byTime = false }, label = { Text("By distance") })
             FilterChip(selected = byTime, onClick = { byTime = true }, label = { Text("By time") })
         }
-        val series = remember(profile, kind, byTime, units, smoothing) { buildSeries(profile, kind, byTime, smoothing) }
+        val series = remember(profile, kind, byTime, units, smoothing, heartRate) { buildSeries(profile, kind, byTime, smoothing, heartRate) }
         if (series == null) {
             Text("Not enough data for this chart", style = MaterialTheme.typography.bodyMedium)
             return@Column
@@ -112,6 +116,11 @@ fun ActivityCharts(profile: List<ProfilePoint>, type: ActivityType) {
                 xUnit = xUnit, yUnit = "spm", minYRange = 20.0, fill = false,
                 yMinOverride = series.low, yMaxOverride = series.high,
             )
+            ChartKind.HEART_RATE -> LineChart(
+                xs = series.xs, ys = series.ys, xLabel = xLabel, yLabel = { it.roundToInt().toString() },
+                xUnit = xUnit, yUnit = "bpm", minYRange = 20.0, fill = false,
+                yMinOverride = series.low, yMaxOverride = series.high,
+            )
             ChartKind.STRIDE -> LineChart(
                 xs = series.xs, ys = series.ys, xLabel = xLabel, yLabel = { String.format(Locale.US, "%.2f", it) },
                 xUnit = xUnit, yUnit = if (units == Units.IMPERIAL) "ft" else "m", minYRange = 0.2, fill = false,
@@ -126,6 +135,7 @@ fun ActivityCharts(profile: List<ProfilePoint>, type: ActivityType) {
                 ChartKind.ELEVATION -> "Range ${series.ys.min().roundToInt()}–${series.ys.max().roundToInt()} ${Fmt.elevationUnit}"
                 ChartKind.GRADE -> "Steepest ${series.ys.max().roundToInt()}% up, ${(-series.ys.min()).roundToInt()}% down"
                 ChartKind.CADENCE -> "Average ${avg.roundToInt()} steps/min"
+                ChartKind.HEART_RATE -> "Average ${avg.roundToInt()} bpm · max ${series.ys.max().roundToInt()} bpm"
                 ChartKind.STRIDE -> "Average ${String.format(Locale.US, "%.2f", avg)} ${if (units == Units.IMPERIAL) "ft" else "m"}"
             },
             style = MaterialTheme.typography.bodySmall,
@@ -154,7 +164,14 @@ private fun smooth(pts: List<Pair<Double, Double>>, radius: Int): List<Pair<Doub
     }
 }
 
-private fun buildSeries(profile: List<ProfilePoint>, kind: ChartKind, byTime: Boolean, smoothing: ChartSmoothing): ChartSeries? {
+private fun buildSeries(
+    profile: List<ProfilePoint>,
+    kind: ChartKind,
+    byTime: Boolean,
+    smoothing: ChartSmoothing,
+    heartRate: List<Pair<Long, Int>> = emptyList(),
+): ChartSeries? {
+    if (kind == ChartKind.HEART_RATE) return finishSeries(heartRatePoints(profile, heartRate, byTime), kind, smoothing)
     // Averaging window from the smoothing setting, shorter for short activities so they still get a chart.
     val totalS = (profile.lastOrNull()?.movingMs ?: 0L) / 1000.0
     val window = minOf(smoothing.windowS, (totalS / 8).coerceAtLeast(5.0))
@@ -172,12 +189,30 @@ private fun buildSeries(profile: List<ProfilePoint>, kind: ChartKind, byTime: Bo
         ChartKind.STRIDE -> Analysis.strideLength(profile, cadenceWindow).map { s ->
             s?.let { if (Settings.current.units == Units.IMPERIAL) it * 3.28084 else it }
         }
+        ChartKind.HEART_RATE -> emptyList() // handled above
     }
     val pts = profile.indices.mapNotNull { i ->
         val y = raw[i] ?: return@mapNotNull null
         val x = if (byTime) profile[i].movingMs / 60_000.0 else Fmt.inBigUnit(profile[i].distM)
         x to y
     }.distinctBy { it.first }
+    return finishSeries(pts, kind, smoothing)
+}
+
+/** Places heart-rate samples (time, bpm) on the activity's distance or moving-time axis. */
+private fun heartRatePoints(profile: List<ProfilePoint>, heartRate: List<Pair<Long, Int>>, byTime: Boolean): List<Pair<Double, Double>> {
+    if (profile.size < 2) return emptyList()
+    val times = profile.map { it.time }
+    return heartRate.mapNotNull { (t, bpm) ->
+        if (t < times.first() || t > times.last() || bpm !in 30..250) return@mapNotNull null
+        var i = times.binarySearch(t)
+        if (i < 0) i = (-i - 1).coerceAtMost(times.lastIndex)
+        val p = profile[i]
+        (if (byTime) p.movingMs / 60_000.0 else Fmt.inBigUnit(p.distM)) to bpm.toDouble()
+    }.distinctBy { it.first }
+}
+
+private fun finishSeries(pts: List<Pair<Double, Double>>, kind: ChartKind, smoothing: ChartSmoothing): ChartSeries? {
     if (pts.size < 2) return null
     val downsampled = if (pts.size <= MAX_POINTS) pts else {
         val step = pts.size.toDouble() / MAX_POINTS

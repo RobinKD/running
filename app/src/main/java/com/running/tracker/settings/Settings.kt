@@ -84,6 +84,12 @@ data class AppSettings(
     val mapStyle: MapStyle = MapStyle.LIBERTY,
     val liveMap: Boolean = true,
     val chartSmoothing: ChartSmoothing = ChartSmoothing.MEDIUM,
+    // Health Connect (each needs its own permission)
+    val hcHeartRate: Boolean = false,
+    val hcResting: Boolean = false,
+    val hcWeight: Boolean = false,
+    val hcRecovery: Boolean = false,
+    val hcWrite: Boolean = false,
     /**
      * Learned stride lengths (m per step) for the running and walking gaits, whatever the
      * activity type: walking breaks during a run teach the walking stride, not the running one.
@@ -149,6 +155,11 @@ object Settings {
             mapStyle = enumOr(prefs.getString("mapStyle", null), d.mapStyle),
             liveMap = prefs.getBoolean("liveMap", d.liveMap),
             chartSmoothing = enumOr(prefs.getString("chartSmoothing", null), d.chartSmoothing),
+            hcHeartRate = prefs.getBoolean("hcHeartRate", d.hcHeartRate),
+            hcResting = prefs.getBoolean("hcResting", d.hcResting),
+            hcWeight = prefs.getBoolean("hcWeight", d.hcWeight),
+            hcRecovery = prefs.getBoolean("hcRecovery", d.hcRecovery),
+            hcWrite = prefs.getBoolean("hcWrite", d.hcWrite),
             // "Gait" keys: strides learned by the old per-activity method (mixed with walking breaks) are dropped.
             strideRunM = prefs.getFloat("strideRunGaitM", d.strideRunM.toFloat()).toDouble(),
             strideWalkM = prefs.getFloat("strideWalkGaitM", d.strideWalkM.toFloat()).toDouble(),
@@ -174,6 +185,11 @@ object Settings {
             .putString("mapStyle", s.mapStyle.name)
             .putBoolean("liveMap", s.liveMap)
             .putString("chartSmoothing", s.chartSmoothing.name)
+            .putBoolean("hcHeartRate", s.hcHeartRate)
+            .putBoolean("hcResting", s.hcResting)
+            .putBoolean("hcWeight", s.hcWeight)
+            .putBoolean("hcRecovery", s.hcRecovery)
+            .putBoolean("hcWrite", s.hcWrite)
             .putFloat("strideRunGaitM", s.strideRunM.toFloat())
             .putFloat("strideWalkGaitM", s.strideWalkM.toFloat())
             .putString("voice", s.voice.name)

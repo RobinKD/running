@@ -154,6 +154,7 @@ fun ProgressScreen(store: ActivityStore) {
             }
         }
 
+        RecoveryCard()
         FitnessCard(d)
         RunnerCard(d.all)
         PrProgressionCard(d.all, zone)
@@ -357,3 +358,51 @@ private fun weeklyStreak(list: List<ActivitySummary>, zone: ZoneId): Int {
     }
     return n
 }
+
+/** Last night's sleep, HRV and resting heart rate vs. your usual (Health Connect). */
+@Composable
+private fun RecoveryCard() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val hs = Settings.state.collectAsState().value
+    if (!hs.hcRecovery) return
+    var r by remember { mutableStateOf<com.running.tracker.health.HealthData.Recovery?>(null) }
+    LaunchedEffect(hs.hcRecovery, hs.hcResting) {
+        r = withContext(Dispatchers.IO) { com.running.tracker.health.HealthData.recovery(context, hs.hcResting) }
+    }
+    val rec = r ?: return
+    if (rec.lastSleep == null && rec.lastHrvMs == null && rec.lastRestingHr == null) return
+    fun hm(d: java.time.Duration) = "${d.toHours()} h ${String.format(Locale.US, "%02d", d.toMinutes() % 60)}"
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Recovery", style = MaterialTheme.typography.titleMedium)
+            Row {
+                rec.lastSleep?.let { StatTile("Last night's sleep", hm(it), Modifier.weight(1f), compact = true) }
+                rec.lastHrvMs?.let { StatTile("HRV", Measure(it.roundToInt().toString(), "ms"), Modifier.weight(1f), compact = true) }
+                rec.lastRestingHr?.let { StatTile("Resting HR", Measure(it.toString(), "bpm"), Modifier.weight(1f), compact = true) }
+            }
+            // Plain-language reading against the previous two weeks.
+            val notes = buildList {
+                val sleep = rec.lastSleep
+                val avgSleep = rec.averageSleep
+                if (sleep != null && avgSleep != null) {
+                    add(if (sleep < avgSleep.minusMinutes(45)) "Shorter sleep than usual (${hm(avgSleep)})" else "Sleep close to your usual (${hm(avgSleep)})")
+                }
+                val hrv = rec.lastHrvMs
+                val avgHrv = rec.averageHrvMs
+                if (hrv != null && avgHrv != null) {
+                    add(if (hrv < avgHrv * 0.85) "HRV below your usual (${avgHrv.roundToInt()} ms): take it easy" else "HRV normal for you (${avgHrv.roundToInt()} ms)")
+                }
+                val rhr = rec.lastRestingHr
+                val avgRhr = rec.averageRestingHr
+                if (rhr != null && avgRhr != null && rhr >= avgRhr + 5) add("Resting heart rate higher than usual ($avgRhr bpm)")
+            }
+            notes.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
+            Text(
+                "From Health Connect (your watch or health apps). A guide, not medical advice.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+

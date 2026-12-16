@@ -33,6 +33,13 @@ class MainActivity : ComponentActivity() {
 
     /** Files opened with, or shared to, Running are queued for import. */
     private fun handleIncomingFiles(intent: Intent?) {
+        // Health Connect asks the app to explain how it uses health data.
+        if (intent?.action == "androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" ||
+            intent?.action == "android.intent.action.VIEW_PERMISSION_USAGE"
+        ) {
+            com.running.tracker.health.HealthRationale.show.value = true
+            return
+        }
         // Friend links (running://friend, running://request) are handled by the Friends screen.
         if (intent?.action == Intent.ACTION_VIEW && intent.data?.scheme == "running") {
             intent.data?.let { DeepLinks.pending.value = it }

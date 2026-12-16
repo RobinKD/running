@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import com.running.tracker.data.ActivityStore
+import com.running.tracker.health.HealthData
 import com.running.tracker.log.AppLog
 import com.running.tracker.model.ActivityType
 import com.running.tracker.settings.Settings
@@ -151,6 +152,13 @@ fun RecordScreen(store: ActivityStore, onSaved: (String) -> Unit, onOpenLiveMap:
             try {
                 val summary = withContext(Dispatchers.IO) { store.save(finished) }
                 AppLog.i("Store", "Saved activity ${summary.id} (${finished.points.size} points)")
+                // Also save it to Health Connect, if switched on.
+                if (Settings.current.hcWrite) {
+                    launch(Dispatchers.IO) {
+                        val weight = if (Settings.current.hcWeight) HealthData.weightKg(context, summary.startTime) else null
+                        HealthData.writeActivity(context, summary, weight?.let { HealthData.calories(summary, it) })
+                    }
+                }
                 onSaved(summary.id)
             } catch (e: Exception) {
                 AppLog.e("Store", "Saving the activity failed", e)

@@ -92,6 +92,8 @@ dependencies {
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     implementation("com.google.zxing:core:3.5.3")
     implementation("com.google.android.gms:play-services-nearby:19.3.0")
+    // Health Connect: heart rate, resting heart rate, weight, sleep, HRV; save activities
+    implementation("androidx.health.connect:connect-client:1.1.0")
 }
 
 kotlin {

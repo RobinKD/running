@@ -65,6 +65,7 @@ import com.running.tracker.settings.Settings
 import com.running.tracker.settings.Units
 import com.running.tracker.stats.ProfilePoint
 import com.running.tracker.stats.Split
+import com.running.tracker.health.HealthData
 import com.running.tracker.stats.Analysis
 import com.running.tracker.stats.Fitness
 import com.running.tracker.stats.Stats
@@ -88,10 +89,25 @@ fun DetailScreen(store: ActivityStore, id: String, onBack: () -> Unit, onOpenMap
     var chooseFormat by remember { mutableStateOf(false) }
 
     var load by remember(id) { mutableStateOf<Fitness.Load?>(null) }
+    var health by remember(id) { mutableStateOf<HealthInfo?>(null) }
     LaunchedEffect(id) {
         loaded = withContext(Dispatchers.IO) { Loaded(store.summary(id), store.points(id)) }
         // Training load needs your other activities (fitness at the time).
         load = withContext(Dispatchers.IO) { Fitness.loads(store.list()).firstOrNull { it.activity.id == id } }
+        // Health Connect data, only for the parts switched on in settings.
+        val sum = loaded?.summary
+        val hs = Settings.current
+        if (sum != null && (hs.hcHeartRate || hs.hcWeight)) {
+            health = withContext(Dispatchers.IO) {
+                val hr = if (hs.hcHeartRate) HealthData.heartRate(context, sum.startTime, sum.endTime) else emptyList()
+                HealthInfo(
+                    heartRate = hr,
+                    maxHr = if (hr.isNotEmpty()) maxOf(HealthData.maxHeartRate(context) ?: 0, hr.maxOf { it.second }) else null,
+                    restingHr = if (hs.hcResting) HealthData.restingHeartRate(context, 30).lastOrNull { it.first <= sum.startTime }?.second else null,
+                    weightKg = if (hs.hcWeight) HealthData.weightKg(context, sum.startTime) else null,
+                )
+            }
+        }
     }
 
     val data = loaded
@@ -173,12 +189,13 @@ fun DetailScreen(store: ActivityStore, id: String, onBack: () -> Unit, onOpenMap
         }
 
         ExtraStats(summary, profile, load)
+        health?.let { HealthStats(summary, it) }
 
         SectionTitle("Route")
         RouteSection(points, onOpenMap)
 
         SectionTitle("Charts")
-        ActivityCharts(profile, summary.type)
+        ActivityCharts(profile, summary.type, health?.heartRate ?: emptyList())
 
         if (splits.isNotEmpty()) {
             SectionTitle("Splits")
@@ -451,6 +468,69 @@ fun MapScreen(store: ActivityStore, id: String, onBack: () -> Unit) {
                 .padding(8.dp)
                 .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f), RoundedCornerShape(50)),
         ) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+    }
+}
+
+/** Health Connect data for one activity. */
+private class HealthInfo(
+    val heartRate: List<Pair<Long, Int>>,
+    val maxHr: Int?,
+    val restingHr: Int?,
+    val weightKg: Double?,
+)
+
+/** Heart rate (average, max, time in zones) and calories, from Health Connect. */
+@Composable
+private fun HealthStats(summary: ActivitySummary, h: HealthInfo) {
+    val hr = h.heartRate
+    val tiles = buildList<Pair<String, Measure>> {
+        if (hr.size >= 3) {
+            add("Avg heart rate" to Measure(hr.map { it.second }.average().roundToInt().toString(), "bpm"))
+            add("Max heart rate" to Measure(hr.maxOf { it.second }.toString(), "bpm"))
+        }
+        h.weightKg?.let { add("Calories (estimate)" to Measure(HealthData.calories(summary, it).roundToInt().toString(), "kcal")) }
+    }
+    tiles.chunked(2).forEach { row ->
+        Row {
+            row.forEach { (label, m) -> StatTile(label, m, Modifier.weight(1f), compact = true) }
+            if (row.size == 1) Box(Modifier.weight(1f))
+        }
+    }
+    val maxHr = h.maxHr
+    if (hr.size >= 3 && maxHr != null) {
+        // Time in each zone: each sample counts until the next one (gaps capped at 30 s).
+        val seconds = DoubleArray(5)
+        hr.zipWithNext().forEach { (a, b) ->
+            val dt = ((b.first - a.first) / 1000.0).coerceIn(0.0, 30.0)
+            seconds[HealthData.zone(a.second, maxHr, h.restingHr) - 1] += dt
+        }
+        val total = seconds.sum().coerceAtLeast(1.0)
+        SectionTitle("Heart-rate zones")
+        HealthData.zoneNames.forEachIndexed { i, name ->
+            val f = (seconds[i] / total).toFloat()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(name, Modifier.width(120.dp), style = MaterialTheme.typography.bodySmall)
+                Box(Modifier.weight(1f).height(14.dp)) {
+                    Box(
+                        Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(f.coerceAtLeast(0.01f))
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.4f + 0.12f * i)),
+                    )
+                }
+                Text(
+                    Fmt.clock((seconds[i] * 1000).toLong()),
+                    Modifier.width(64.dp).padding(start = 8.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+        Text(
+            "Max heart rate $maxHr bpm" + (h.restingHr?.let { ", resting $it bpm (zones use your heart-rate reserve)" } ?: " (zones as % of max)"),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

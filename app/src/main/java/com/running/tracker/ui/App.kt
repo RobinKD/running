@@ -91,6 +91,19 @@ fun RunningApp(store: ActivityStore) {
     UpdatePrompt()
     StartupNotice(onOpenLog = { screen = Screen.Log })
 
+    // Health Connect asked Running to explain how it uses health data.
+    val showRationale by com.running.tracker.health.HealthRationale.show.collectAsState()
+    if (showRationale) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { com.running.tracker.health.HealthRationale.show.value = false },
+            title = { Text("How Running uses health data") },
+            text = { Text(com.running.tracker.health.HealthRationale.TEXT) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { com.running.tracker.health.HealthRationale.show.value = false }) { Text("OK") }
+            },
+        )
+    }
+
     // Friend links (running://friend, running://request) open the Friends tab, which handles them.
     val friendLink by DeepLinks.pending.collectAsState()
     LaunchedEffect(friendLink) { if (friendLink != null) screen = Screen.Friends }
