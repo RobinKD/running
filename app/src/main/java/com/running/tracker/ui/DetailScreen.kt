@@ -20,6 +20,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -121,9 +126,28 @@ fun DetailScreen(store: ActivityStore, id: String, onBack: () -> Unit, onOpenMap
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
             }
-            Column {
+            Column(Modifier.weight(1f)) {
                 Text(summary.type.label, style = MaterialTheme.typography.headlineSmall)
                 Text(Fmt.date(summary.startTime), style = MaterialTheme.typography.bodySmall)
+            }
+            // Overflow menu: export or delete this activity.
+            Box {
+                var menuOpen by remember { mutableStateOf(false) }
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "More options")
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Export") },
+                        leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) },
+                        onClick = { menuOpen = false; chooseFormat = true },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Delete") },
+                        leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                        onClick = { menuOpen = false; confirmDelete = true },
+                    )
+                }
             }
         }
 
@@ -169,11 +193,6 @@ fun DetailScreen(store: ActivityStore, id: String, onBack: () -> Unit, onOpenMap
                     Text(Fmt.duration(ms).toString(), style = MaterialTheme.typography.titleSmall)
                 }
             }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = { chooseFormat = true }) { Text("Export") }
-            OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete") }
         }
     }
 
