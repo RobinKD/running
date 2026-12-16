@@ -42,6 +42,8 @@ Simulated results, with realistic noise and 20 runs averaged per scenario:
 | Short run | 798 m | +47% | 0% |
 | 10 km run with a stop | 9.9 km | +31% | +1% |
 
+**Distance while moving** comes from the GPS chip's own speed, integrated over time (speed × seconds between fixes, averaging consecutive readings). It doesn't come from adding up the smoothed positions, because smoothing cuts corners: in simulation, -0.6% on a city grid at 1 s intervals and -3.6% at 5 s, versus about -0.9% either way with speed integration. Positions are only used across gaps longer than 5 s, or when the chip reports no speed. All distances use the WGS84 ellipsoid rather than a sphere; a sphere makes east-west distances about 0.3% too short at European latitudes.
+
 Fixes less accurate than the **GPS accuracy filter** setting (default 25 m) are ignored, as are positions wildly inconsistent with the expected one (outliers). After a manual pause the filter restarts, and no distance is counted across the pause.
 
 ### Step counter (runs and walks)

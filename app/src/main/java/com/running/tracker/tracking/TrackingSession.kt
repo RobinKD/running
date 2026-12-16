@@ -103,6 +103,8 @@ object TrackingSession {
     /** Steps count as distance on their own when no GPS fix arrived for this long. */
     private const val NO_FIX_MS = 3_000L
     private const val CADENCE_WINDOW_MS = 20_000L
+    /** Longest time between fixes over which speed × time is trusted; beyond, positions are used. */
+    private const val MAX_SPEED_GAP_S = 5.0
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
@@ -128,6 +130,10 @@ object TrackingSession {
     private var walkSamples = 0
     private var lastSource = Source.WAITING
 
+    // GPS speed integration: distance = chip speed × time between fixes (see onLocation).
+    private var lastFixNanos = 0L
+    private var lastDopplerMps: Double? = null
+
     @Synchronized
     fun start(type: ActivityType) {
         points.clear()
@@ -148,6 +154,8 @@ object TrackingSession {
         runSamples = 0
         walkSamples = 0
         lastSource = Source.WAITING
+        lastFixNanos = 0L
+        lastDopplerMps = null
         val now = System.currentTimeMillis()
         _state.value = State(
             status = Status.RECORDING, type = type, startTime = now, resumedAt = now,
@@ -188,6 +196,8 @@ object TrackingSession {
         stoppedSince = 0L
         stepsCounted = stepsTotal // steps taken while paused don't count
         reanchor = false
+        lastFixNanos = 0L
+        lastDopplerMps = null
         _state.value = s.copy(status = Status.RECORDING, resumedAt = System.currentTimeMillis())
         AppLog.i(TAG, "Resumed")
     }
@@ -363,6 +373,15 @@ object TrackingSession {
         }
         s = s.copy(lastAccuracy = acc, locationEnabled = true, gps = gps)
         val alt = if (loc.hasAltitude()) loc.altitude else null
+        // Time since the previous fix that was used, and the chip's speed for this one.
+        val fixNanos = loc.elapsedRealtimeNanos
+        val dtS = if (lastFixNanos > 0L) (fixNanos - lastFixNanos) / 1e9 else 0.0
+        val doppler = if (loc.hasSpeed()) loc.speed.toDouble().coerceIn(0.0, 35.0) else null
+        val previousDoppler = lastDopplerMps
+        if (source != null) {
+            lastFixNanos = fixNanos
+            lastDopplerMps = if (source == Source.GPS) doppler else 0.0
+        }
 
         when (source) {
             null -> { _state.value = s; return }
@@ -389,9 +408,15 @@ object TrackingSession {
                 if (s.autoPaused) s = autoResume(s, now)
                 val o = out!!
                 val prev = points.lastOrNull()
+                // Distance: the GPS chip's speed (Doppler, precise) × time since the last fix, averaged
+                // with the previous reading. Adding up smoothed positions instead cuts corners
+                // (-1 to -4% on routes with many turns, worse with longer GPS intervals).
+                // Positions are only used across gaps, or when the chip reports no speed.
                 val step = when {
                     prev == null || prev.segment != segment -> 0.0
                     reanchor -> 0.0 // the steps already measured this stretch
+                    doppler != null && dtS > 0.0 && dtS <= MAX_SPEED_GAP_S ->
+                        (if (previousDoppler != null) (previousDoppler + doppler) / 2 else doppler) * dtS
                     else -> Geo.distanceM(prev.lat, prev.lon, o.lat, o.lon)
                 }
                 val stepsDelta = stepsTotal - stepsCounted

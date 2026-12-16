@@ -9,15 +9,26 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+/**
+ * Distances on the WGS84 ellipsoid (the Earth model GPS uses), with the local north-south and
+ * east-west radii of curvature. A sphere makes east-west distances ~0.3% too short in Europe.
+ * Accurate for the short steps between GPS points (well under 1 mm per km).
+ */
 object Geo {
-    private const val EARTH_RADIUS_M = 6_371_008.8
+    private const val A = 6_378_137.0              // WGS84 equatorial radius (m)
+    private const val E2 = 6.69437999014e-3        // WGS84 first eccentricity squared
 
     fun distanceM(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-        val dLat = Math.toRadians(lat2 - lat1)
-        val dLon = Math.toRadians(lon2 - lon1)
-        val a = sin(dLat / 2).pow(2) +
-            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2).pow(2)
-        return 2 * EARTH_RADIUS_M * asin(sqrt(a.coerceIn(0.0, 1.0)))
+        val phi = Math.toRadians((lat1 + lat2) / 2)
+        val s = sin(phi)
+        val w = 1 - E2 * s * s
+        val northSouthRadius = A * (1 - E2) / (w * sqrt(w))
+        val eastWestRadius = A / sqrt(w)
+        var dLon = lon2 - lon1
+        if (dLon > 180) dLon -= 360 else if (dLon < -180) dLon += 360
+        val dy = Math.toRadians(lat2 - lat1) * northSouthRadius
+        val dx = Math.toRadians(dLon) * eastWestRadius * cos(phi)
+        return sqrt(dx * dx + dy * dy)
     }
 
     fun distanceM(a: TrackPoint, b: TrackPoint): Double = distanceM(a.lat, a.lon, b.lat, b.lon)
