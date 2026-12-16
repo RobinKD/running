@@ -106,19 +106,31 @@ fun RecordScreen(store: ActivityStore, onSaved: (String) -> Unit, onOpenLiveMap:
     ) { result ->
         AppLog.i("Permissions", "Result: " + result.entries.joinToString { "${it.key.substringAfterLast('.')}=${it.value}" })
         when {
-            result[Manifest.permission.ACCESS_FINE_LOCATION] == true -> enableLocationThenBegin()
+            // Never start recording here: granting a permission isn't tapping Start.
+            // Turn location on if needed; the user then starts when the GPS is ready.
+            result[Manifest.permission.ACCESS_FINE_LOCATION] == true ->
+                if (isLocationEnabled(context)) {
+                    Toast.makeText(context, "Location allowed. Tap Start when you're ready.", Toast.LENGTH_SHORT).show()
+                } else {
+                    enableLocation()
+                }
             result[Manifest.permission.ACCESS_COARSE_LOCATION] == true -> showPreciseDialog = true
             else -> Toast.makeText(context, "Location permission is needed to record", Toast.LENGTH_LONG).show()
         }
     }
 
+    /** Asks for the permissions recording needs. Never starts a recording by itself. */
+    fun requestPermissions() {
+        askedSteps = true
+        permissionLauncher.launch(permissions)
+    }
+
     fun onStartClicked() {
         val needSteps = wantSteps && !askedSteps && !StepCounter.hasPermission(context)
         if (hasPreciseLocation(context) && !needSteps) {
-            enableLocationThenBegin()
+            enableLocationThenBegin() // starts right away, or after the user turns location on
         } else {
-            askedSteps = true
-            permissionLauncher.launch(permissions)
+            requestPermissions() // then the user taps Start again
         }
     }
 
@@ -166,7 +178,7 @@ fun RecordScreen(store: ActivityStore, onSaved: (String) -> Unit, onOpenLiveMap:
                     }
                 }
             }
-            GpsStatusCard(preview, onTurnOn = { enableLocation() }, onGrant = { onStartClicked() })
+            GpsStatusCard(preview, onTurnOn = { enableLocation() }, onGrant = { requestPermissions() })
             Button(
                 onClick = { onStartClicked() },
                 modifier = Modifier.fillMaxWidth().height(64.dp),
