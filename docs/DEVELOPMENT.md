@@ -24,6 +24,10 @@ Release and test builds are signed with your key, stored as GitHub Actions secre
 
 Open the project in Android Studio, or run `./gradlew assembleDebug`. Local builds don't know which GitHub repo to check, so their update check is off.
 
+## Keeping libraries up to date
+
+Every test build (Actions → Build APK) starts with a *Check for library updates* step that lists the version in use next to the latest stable one. You can also run it yourself: `bash scripts/check-updates.sh`. Bump versions in `app/build.gradle.kts`, `build.gradle.kts`, `gradle/wrapper/gradle-wrapper.properties` and the workflow `uses:` lines, then run a test build. AndroidX libraries sometimes need a newer `compileSdk`; that's safe to raise, since `minSdk` decides which phones can install the app and `targetSdk` its behaviour.
+
 ## How it works
 
 ### GPS filtering (`tracking/GpsFilter.kt`)
@@ -102,6 +106,10 @@ What the GPS messages mean:
 - **"Fix back after N s without any location update":** the phone stopped sending positions for a while, usually because of battery saving with the screen off.
 - **"Ignoring fixes far from the expected position":** outliers, which are ignored.
 - **"Accuracy too low":** weak signal, for example indoors, under trees or between tall buildings.
+
+### Health Connect
+
+`health/HealthData.kt` reads and writes Health Connect, and nothing else touches it. Each Settings switch asks only for its own permissions. Reads: heart-rate samples during an activity, max HR (6-month aggregate), resting HR, weight, sleep and HRV. Writes: an exercise session with distance, steps and calories, using `clientRecordId = running-<id>-<kind>` so saving twice updates instead of duplicating. Routes are never written. Zones use heart-rate reserve (Karvonen) when resting HR is known, otherwise % of max.
 
 ## Code map
 
