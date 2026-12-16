@@ -18,7 +18,11 @@ val githubRepo: String = (findProperty("githubRepo") as String?) ?: ""
 
 android {
     namespace = "com.running.tracker"
-    compileSdk = 36
+    // Newest AndroidX libraries need the Android 17.1 SDK to compile against.
+    // This doesn't change which phones can install the app (minSdk) or its behaviour (targetSdk).
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "com.running.tracker"
