@@ -3,7 +3,6 @@ package com.running.tracker.data
 import android.util.Xml
 import com.running.tracker.model.ActivityType
 import com.running.tracker.model.TrackPoint
-import com.running.tracker.stats.Geo
 import com.running.tracker.stats.Stats
 import org.xmlpull.v1.XmlPullParser
 import java.io.BufferedInputStream
@@ -30,7 +29,12 @@ class ImportException(message: String) : Exception(message)
  */
 object TrackImport {
 
-    private const val MIN_STEP_M = 2.0 // same jitter filter as live recording
+    /**
+     * A time gap longer than this between two points starts a new segment (a pause: no distance
+     * counted across it). Shorter breaks, such as the segment or lap boundaries many apps write every
+     * kilometre, are treated as continuous, so no distance is lost there and the map shows no gap.
+     */
+    private const val PAUSE_GAP_MS = 60_000L
 
     /** Parses one input. A ZIP returns several tracks; [onError] gets per-file failures inside a ZIP. */
     fun parse(input: InputStream, name: String, onError: (String, Exception) -> Unit): List<ParsedTrack> {
@@ -76,6 +80,7 @@ object TrackImport {
         var lon: Double? = null
         var ele: Double? = null
         var time: Long? = null
+        var pointDist: Double? = null // TCX: the recording app's own cumulative distance
         val text = StringBuilder()
 
         var event = parser.eventType
@@ -91,6 +96,7 @@ object TrackImport {
                             lon = parser.getAttributeValue(null, "lon")?.toDoubleOrNull()
                             ele = null
                             time = null
+                            pointDist = null
                         }
                         "rte" -> sawTrackOrRoute = true
                         "Activity" -> type = type ?: sportToType(parser.getAttributeValue(null, "Sport"))
@@ -104,6 +110,7 @@ object TrackImport {
                         "time", "Time" -> if (inPoint) time = parseTime(value)
                         "LatitudeDegrees" -> if (inPoint) lat = value.toDoubleOrNull()
                         "LongitudeDegrees" -> if (inPoint) lon = value.toDoubleOrNull()
+                        "DistanceMeters" -> if (inPoint) pointDist = value.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }
                         "type" -> if (!inPoint) type = type ?: sportToType(value)
                         "trkpt", "Trackpoint" -> {
                             inPoint = false
@@ -116,7 +123,7 @@ object TrackImport {
                                     untimed++
                                 } else {
                                     val alt = ele?.takeIf { it.isFinite() }
-                                    points += TrackPoint(la, lo, alt, t, 0f, maxOf(segment, 0))
+                                    points += TrackPoint(la, lo, alt, t, 0f, maxOf(segment, 0), dist = pointDist)
                                 }
                             }
                         }
@@ -142,22 +149,31 @@ object TrackImport {
         return ParsedTrack(name, type ?: guessType(cleaned), cleaned)
     }
 
-    /** Sorts by time, removes duplicate timestamps and standing-still jitter. */
+    /**
+     * Prepares imported points so Running measures the same track the other app did:
+     *  - sorted by time, points with a repeated timestamp dropped;
+     *  - every other point kept (no jitter filtering: the file is already the other app's
+     *    final track, and dropping points shortens bends);
+     *  - segments rebuilt from time gaps (see [PAUSE_GAP_MS]) instead of the file's
+     *    trkseg/Track/lap structure;
+     *  - the file's own per-point distance (TCX) kept when every point has it, so the
+     *    imported distance matches the other app exactly.
+     */
     private fun clean(points: List<TrackPoint>): List<TrackPoint> {
         val sorted = points.sortedBy { it.time }
-        val out = ArrayList<TrackPoint>(sorted.size)
+        val kept = ArrayList<TrackPoint>(sorted.size)
         for (p in sorted) {
-            val prev = out.lastOrNull()
-            if (prev != null) {
-                if (p.time <= prev.time) continue
-                if (prev.segment == p.segment && Geo.distanceM(prev, p) < MIN_STEP_M) continue
-            }
-            out += p
+            val prev = kept.lastOrNull()
+            if (prev != null && p.time <= prev.time) continue
+            kept += p
         }
-        // Always keep the last point so the end time is right.
-        val last = sorted.last()
-        if (out.last().time != last.time && last.time > out.last().time) out += last
-        return out
+        val useFileDistance = kept.all { it.dist != null } &&
+            kept.zipWithNext().all { (a, b) -> b.dist!! >= a.dist!! - 0.5 }
+        var segment = 0
+        return kept.mapIndexed { i, p ->
+            if (i > 0 && p.time - kept[i - 1].time > PAUSE_GAP_MS) segment++
+            p.copy(segment = segment, dist = if (useFileDistance) p.dist else null)
+        }
     }
 
     private fun guessType(points: List<TrackPoint>): ActivityType {

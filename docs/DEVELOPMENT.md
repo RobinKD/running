@@ -91,7 +91,7 @@ There's no server: friends exchange files, or connect phone to phone.
 
 ### Import and export
 
-- **Import** (Activities → Import GPX/TCX): accepts GPX (most apps), TCX (Garmin, TrainingPeaks) and ZIPs of them, including the **Export all** backup. You can also share or "Open with" a file from other apps. Activities already present, matched by start time, are skipped. Routes without timestamps can't be imported.
+- **Import** (Activities → Import GPX/TCX): accepts GPX (most apps), TCX (Garmin, TrainingPeaks) and ZIPs of them, including the **Export all** backup. You can also share or "Open with" a file from other apps. Activities already present, matched by start time, are skipped. Routes without timestamps can't be imported. Imported tracks are measured the way the source app recorded them: every point is kept, segment or lap breaks shorter than 60 s are treated as continuous (many apps write one every kilometre), and a TCX file's own per-point distance is used when present, so the distance matches the source app.
 - **Export:** one activity as GPX or TCX through the share sheet, or **Export all** as a ZIP of GPX files saved wherever you choose.
 
 ### Logs
