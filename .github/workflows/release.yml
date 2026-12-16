@@ -57,7 +57,8 @@ jobs:
           else
             git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
             if [ "$(git cat-file -t "$TAG")" = "tag" ]; then
-              git tag -l --format='%(contents)' "$TAG" > notes.md
+              # Tag message without its signature block (signed tags append one).
+              git tag -l --format='%(contents)' "$TAG" | sed '/^-----BEGIN [A-Z ]*SIGNATURE-----$/,$d' > notes.md
             fi
             if [ -s notes.md ]; then
               gh release create "$TAG" "$APK" --title "Running $VERSION" --notes-file notes.md
