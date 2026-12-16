@@ -18,7 +18,7 @@ val githubRepo: String = (findProperty("githubRepo") as String?) ?: ""
 
 android {
     namespace = "com.running.tracker"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.running.tracker"
