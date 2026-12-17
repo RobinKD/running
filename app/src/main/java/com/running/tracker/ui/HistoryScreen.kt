@@ -56,6 +56,7 @@ fun HistoryScreen(store: ActivityStore, onOpen: (String) -> Unit) {
     var loaded by remember { mutableStateOf<List<ActivitySummary>?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
     var importResult by remember { mutableStateOf<ImportResult?>(null) }
+    var healthImport by remember { mutableStateOf(false) }
 
     LaunchedEffect(changes) {
         loaded = withContext(Dispatchers.IO) { store.list() }
@@ -106,10 +107,23 @@ fun HistoryScreen(store: ActivityStore, onOpen: (String) -> Unit) {
             item { Text("Activities", style = MaterialTheme.typography.headlineMedium) }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(
-                        enabled = busy == null,
-                        onClick = { importLauncher.launch(arrayOf("*/*")) },
-                    ) { Text("Import GPX/TCX") }
+                    // Import: from a file, or from other apps through Health Connect.
+                    androidx.compose.foundation.layout.Box {
+                        var importMenu by remember { mutableStateOf(false) }
+                        OutlinedButton(enabled = busy == null, onClick = { importMenu = true }) { Text("Import") }
+                        androidx.compose.material3.DropdownMenu(expanded = importMenu, onDismissRequest = { importMenu = false }) {
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text("GPX / TCX / ZIP file") },
+                                onClick = { importMenu = false; importLauncher.launch(arrayOf("*/*")) },
+                            )
+                            if (com.running.tracker.health.HealthData.availability(context) != com.running.tracker.health.HealthData.Availability.UNAVAILABLE) {
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text("From Health Connect") },
+                                    onClick = { importMenu = false; healthImport = true },
+                                )
+                            }
+                        }
+                    }
                     OutlinedButton(
                         enabled = busy == null && list.isNotEmpty(),
                         onClick = {
@@ -139,6 +153,12 @@ fun HistoryScreen(store: ActivityStore, onOpen: (String) -> Unit) {
 
     importResult?.let { result ->
         ImportResultDialog(result, onDismiss = { importResult = null }, onOpen = onOpen)
+    }
+    if (healthImport) {
+        HealthImportDialog(store) { result ->
+            healthImport = false
+            importResult = result
+        }
     }
 }
 

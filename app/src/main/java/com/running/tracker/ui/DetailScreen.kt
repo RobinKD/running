@@ -153,7 +153,7 @@ fun DetailScreen(store: ActivityStore, id: String, onBack: () -> Unit, onOpenMap
                     Icon(Icons.Filled.MoreVert, contentDescription = "More options")
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(
+                    if (points.size >= 2) DropdownMenuItem(
                         text = { Text("Export") },
                         leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) },
                         onClick = { menuOpen = false; chooseFormat = true },
@@ -191,11 +191,19 @@ fun DetailScreen(store: ActivityStore, id: String, onBack: () -> Unit, onOpenMap
         ExtraStats(summary, profile, load)
         health?.let { HealthStats(summary, it) }
 
-        SectionTitle("Route")
-        RouteSection(points, onOpenMap)
+        if (points.size >= 2) {
+            SectionTitle("Route")
+            RouteSection(points, onOpenMap)
 
-        SectionTitle("Charts")
-        ActivityCharts(profile, summary.type, health?.heartRate ?: emptyList())
+            SectionTitle("Charts")
+            ActivityCharts(profile, summary.type, health?.heartRate ?: emptyList())
+        } else {
+            Text(
+                "Imported without a GPS route, so there's no map, charts or splits: only the totals the other app recorded.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
         if (splits.isNotEmpty()) {
             SectionTitle("Splits")

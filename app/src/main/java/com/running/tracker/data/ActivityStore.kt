@@ -107,6 +107,18 @@ class ActivityStore(context: Context) {
         return save(TrackingSession.Finished(track.type, points.first().time, points.last().time, points))
     }
 
+    /**
+     * Saves an activity that has totals but no GPS track (imported from Health Connect without a
+     * route). Returns null if an activity with the same start time already exists.
+     */
+    fun saveStatsOnly(summary: ActivitySummary): ActivitySummary? {
+        if (exists(summary.id)) return null
+        writeAtomic(pointsFile(summary.id), "[]")
+        writeAtomic(summaryFile(summary.id), summaryToJson(summary).toString())
+        _changes.value++
+        return summary
+    }
+
     fun list(): List<ActivitySummary> =
         dir.listFiles { file -> file.name.endsWith(".summary.json") }
             ?.mapNotNull { runCatching { summaryFromJson(JSONObject(it.readText())) }.getOrNull() }
@@ -144,12 +156,15 @@ class ActivityStore(context: Context) {
         var count = 0
         ZipOutputStream(out.buffered()).use { zip ->
             for (s in list()) {
+                // Activities without a GPS track (Health Connect totals only) can't be written as GPX.
+                val pts = points(s.id)
+                if (pts.size < 2) continue
                 var name = fileName(s, Format.GPX)
                 if (name in used) name = name.removeSuffix(".gpx") + "-${s.id}.gpx"
                 used.add(name)
                 zip.putNextEntry(ZipEntry(name))
                 val w = OutputStreamWriter(zip, Charsets.UTF_8)
-                Gpx.write(s, points(s.id), w)
+                Gpx.write(s, pts, w)
                 w.flush() // don't close: that would close the whole ZIP
                 zip.closeEntry()
                 count++

@@ -159,6 +159,9 @@ object TrackImport {
      *  - the file's own per-point distance (TCX) kept when every point has it, so the
      *    imported distance matches the other app exactly.
      */
+    /** Same preparation as files get, for tracks from elsewhere (Health Connect routes). */
+    fun prepare(points: List<TrackPoint>): List<TrackPoint> = clean(points)
+
     private fun clean(points: List<TrackPoint>): List<TrackPoint> {
         val sorted = points.sortedBy { it.time }
         val kept = ArrayList<TrackPoint>(sorted.size)
