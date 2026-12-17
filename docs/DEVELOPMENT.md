@@ -111,6 +111,8 @@ What the GPS messages mean:
 
 `health/HealthData.kt` reads and writes Health Connect, and nothing else touches it. Each Settings switch asks only for its own permissions. Reads: heart-rate samples during an activity, max HR (6-month aggregate), resting HR, weight, sleep and HRV. Writes: an exercise session with distance, steps and calories, using `clientRecordId = running-<id>-<kind>` so saving twice updates instead of duplicating. Routes are never written. Zones use heart-rate reserve (Karvonen) when resting HR is known, otherwise % of max.
 
+`health/HealthImport.kt` imports workouts (run, ride, walk types only) saved by other apps. Routes go through the same `TrackImport.prepare` as GPX files. Workouts without a route are saved with the other app's totals and an empty track (`ActivityStore.saveStatsOnly`). These show no map, charts or splits, and "Export all" skips them. Workouts from Running's own package are skipped, and ones overlapping an existing activity by more than half start unticked. Routes from other apps can only be read while the app is in the foreground.
+
 ## Code map
 
 | File | What it does |

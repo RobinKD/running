@@ -12,6 +12,7 @@ No account, no ads, no server: your activities stay on your phone.
 - Friends: add each other with a QR code, send activity stats through any messaging app or phone to phone, leaderboard and side-by-side progress
 - Optional Health Connect: heart rate from your watch (chart, zones), calories from your weight, a sleep & HRV recovery check, and saving activities to Health Connect
 - Import and export GPX/TCX (Strava, Garmin, Komoot…), plus a full backup in one ZIP
+- Import workouts other apps saved in Health Connect (Samsung Health, Fitbit, Garmin Connect…), with their route when they have one
 - Metric or imperial, light or dark, auto-pause, keep screen on
 
 ## Screenshots
